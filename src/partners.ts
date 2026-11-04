@@ -250,7 +250,9 @@ export async function onPartnerRolesChanged(before: GuildMember, after: GuildMem
   const hadTag = Boolean(tag && before.roles.cache.has(tag.id));
   const hasTag = Boolean(tag && after.roles.cache.has(tag.id));
   if (hadTag && !hasTag) await leavePartner(after);
-  if (tag && !hasTag && !hadTag && partnersOfMember(after).length) await after.roles.add(tag, 'Holds a partner business role');
+  // Only a business role gained in this change adds the tag: one they already held must not undo staff removing the tag.
+  const gainedBusiness = partnersOfMember(after).some((p) => !before.roles.cache.has(businessRoleOf(p)!.id));
+  if (tag && !hasTag && !hadTag && gainedBusiness) await after.roles.add(tag, 'Holds a partner business role');
 
   for (const partner of listPartners(guild)) {
     const role = businessRoleOf(partner);
