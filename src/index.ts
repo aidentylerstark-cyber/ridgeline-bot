@@ -20,6 +20,7 @@ import {
 } from './role-requests.js';
 import { onPartnerRolesChanged } from './partners.js';
 import { onArtistRoleChanged, startMerchSync } from './merch.js';
+import { UPDATE_MODAL, ensureUpdatesRoom, handleUpdateSubmit } from './updates.js';
 
 const client = new Client({
   intents: [
@@ -73,6 +74,8 @@ client.once(Events.ClientReady, async (c) => {
   } catch (err) {
     console.error('[Discord Bot] Failed to register commands:', err);
   }
+  // #site-updates, where /update posts.
+  await ensureUpdatesRoom(guild).catch((err) => console.error('[Discord Bot] Could not build #site-updates:', err));
   // Artist shops on merch.pulsify.world, mirrored into #merch-shops.
   startMerchSync(c).catch((err) => console.error('[Discord Bot] Merch sync failed to start:', err));
   // Greet anyone who joined while the bot was offline.
@@ -108,6 +111,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
     if (interaction.isModalSubmit()) {
       if (interaction.customId === SHEET_MODAL) return await handleSheetSubmit(interaction);
+      if (interaction.customId === UPDATE_MODAL) return await handleUpdateSubmit(interaction);
       if (interaction.customId.startsWith(REQUEST_MODAL_PREFIX)) return await handleRequestSubmit(interaction);
       if (interaction.customId.startsWith(MAIL_PREFIX)) return await handleMailModal(interaction);
       return await interaction.reply({ content: "That form isn't active any more.", flags: MessageFlags.Ephemeral });
