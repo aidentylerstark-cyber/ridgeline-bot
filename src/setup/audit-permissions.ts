@@ -1,5 +1,5 @@
 /**
- * Server-wide permissions, cleaned up: @everyone gets the member basics, CEO/COO/GTA:W Staff are
+ * Server-wide permissions, cleaned up: @everyone gets the member basics, CEO/COO/President/GTA:W Staff are
  * Administrator, Moderator gets the moderation set, and every other Pulsify role (Artist, Listener,
  * genres, dividers, Pulsify Employee, partners) carries none of its own: what those roles can see
  * is set room by room. Also lists rooms and roles no setup script knows about, to tidy by hand.

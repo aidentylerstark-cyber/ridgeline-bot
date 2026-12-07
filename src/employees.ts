@@ -60,7 +60,7 @@ export function directoryPanelMessage(): MessageCreateOptions {
           '• **Position**: your title at Pulsify\n' +
           '• **Routing Number**: your Fleeca routing number, where your pay goes\n' +
           '• **Character photo**: a clear picture for your employee badge\n\n' +
-          'Your paperwork goes privately to the CEO and COO; no one else sees it. You get a copy of your badge.\n\n' +
+          'Your paperwork goes privately to the CEO, COO and President; no one else sees it. You get a copy of your badge.\n\n' +
           '**New here?** Press **File my paperwork**.\n' +
           '**Changed bank, number or position?** Press **Update my paperwork**. It opens with your current details filled in, ' +
           'you can keep your photo, and the new paperwork replaces the old one with the same employee number.',
@@ -191,7 +191,7 @@ function sheetModal(prefill: Partial<EmployeeSheet>, updating: boolean): ModalBu
 export async function handleOpenSheet(interaction: ButtonInteraction): Promise<void> {
   const member = interaction.member as GuildMember | null;
   if (!member || !isEmployee(member)) {
-    await interaction.reply({ content: `Employee paperwork is for ${brand.name} employees. Ask the CEO or COO for the ${EMPLOYEE_ROLE} role.`, flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: `Employee paperwork is for ${brand.name} employees. Ask the CEO, COO or President for the ${EMPLOYEE_ROLE} role.`, flags: MessageFlags.Ephemeral });
     return;
   }
   const channel = records(member);
@@ -235,7 +235,7 @@ export async function handleSheetSubmit(interaction: ModalSubmitInteraction): Pr
   }
   const channel = records(member);
   if (!channel) {
-    await interaction.editReply('The employee records room is missing. Ask the CEO or COO to run the business setup.');
+    await interaction.editReply('The employee records room is missing. Ask the CEO, COO or President to run the business setup.');
     return;
   }
 
@@ -276,11 +276,11 @@ export async function handleSheetSubmit(interaction: ModalSubmitInteraction): Pr
     cardCache = undefined;
     console.log(`[Pulsify] Employee paperwork ${previous ? 'updated' : 'filed'}: ${sheet.name} (${member.user.username})`);
     await interaction.editReply({
-      content: `Your paperwork is filed with the CEO and COO${previous ? ' and replaces your old paperwork' : '. Welcome to the team'}. Here is your badge:`,
+      content: `Your paperwork is filed with the CEO, COO and President${previous ? ' and replaces your old paperwork' : '. Welcome to the team'}. Here is your badge:`,
       files: [new AttachmentBuilder(badge, { name: 'employee-badge.png' })],
     });
   } catch (err) {
     console.error('[Discord Bot] Employee paperwork failed:', err);
-    await interaction.editReply("Something went wrong making your badge. Try again in a moment; if it keeps failing, tell the CEO or COO.");
+    await interaction.editReply("Something went wrong making your badge. Try again in a moment; if it keeps failing, tell the CEO, COO or President.");
   }
 }

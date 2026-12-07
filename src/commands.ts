@@ -83,7 +83,7 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
     case 'merch': {
       const staff = interaction.guild && (await interaction.guild.members.fetch(interaction.user.id).catch(() => undefined));
       if (!interaction.guild || !staff || !isStaff(staff)) {
-        await interaction.reply({ content: 'Only moderators, the CEO, the COO and GTA:W Staff can do that.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({ content: 'Only moderators, leadership and GTA:W Staff can do that.', flags: MessageFlags.Ephemeral });
         return;
       }
       const page = interaction.options.getString('page', true);

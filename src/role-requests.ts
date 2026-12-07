@@ -66,7 +66,7 @@ interface Requestable {
 const titleOf = (r: Requestable) => r.title ?? r.role;
 const PARTNER_ROOM_FIELD = 'Partner room';
 
-/** Roles members can ask for. Approval rules: moderators (or leadership) for Artist; CEO/COO only for the rest. */
+/** Roles members can ask for. Approval rules: moderators (or leadership) for Artist; CEO, COO and President only for the rest. */
 const REQUESTABLE: Record<string, Requestable> = {
   artist: {
     role: 'Artist',
@@ -345,7 +345,7 @@ export async function handleReviewButton(interaction: ButtonInteraction): Promis
     return void (await interaction.reply({ content: `Only ${APPROVER_LABEL[req.approver]} can decide **${req.role}** requests.`, flags: MessageFlags.Ephemeral }));
   }
 
-  // One decision per card: a double click, or the CEO and COO pressing at once, arrives as separate clicks.
+  // One decision per card: a double click, or the CEO, COO and President pressing at once, arrives as separate clicks.
   // The card must still be waiting, and nobody else may be deciding it right now.
   const cardId = interaction.message.id;
   if (deciding.has(cardId) || !JSON.stringify(interaction.message.components.map((c) => c.toJSON())).includes(PENDING_LINE)) {
@@ -399,7 +399,7 @@ async function decide(interaction: ButtonInteraction, req: Requestable, reviewer
     const slug = artistSlugFrom(answerOnCard(json, req.question) ?? '');
     if (slug) artistApproved(interaction.guild, slug, member.id).catch((err) => console.error('[Discord Bot] Merch post update failed:', err));
   }
-  // Partners: a new business gets its own private room with the CEO and COO plus a gallery card;
+  // Partners: a new business gets its own private room with the CEO, COO and President plus a gallery card;
   // someone from a business that is already a partner joins its room and its card.
   let partnerRoom: TextChannel | undefined;
   if (approved && member && json && (picked || req.lead)) {
@@ -445,7 +445,7 @@ async function decide(interaction: ButtonInteraction, req: Requestable, reviewer
     ?.send(
       approved
         ? `Your **${titleOf(req)}** request in the ${brand.name} server was approved. Welcome aboard.` +
-            (partnerRoom ? ` Your business's private room with the CEO and COO: ${partnerRoom}` : '')
+            (partnerRoom ? ` Your business's private room with the CEO, COO and President: ${partnerRoom}` : '')
         : `Your **${titleOf(req)}** request in the ${brand.name} server wasn't approved this time. Questions? Ask a moderator.`,
     )
     .catch(() => {}); // DMs closed; the decision still stands

@@ -1,7 +1,7 @@
 /**
  * Create the top of the role list, under the bot: CEO, COO and President of Pulsify, then GTA:W Staff, all Administrator.
  * GTA:W Staff are the GTA World staff and admins, so they get full rights here too. The role sits
- * directly under the leadership roles, so only the CEO, COO (and the bot) can assign it: Discord
+ * directly under the leadership roles, so only leadership (and the bot) can assign it: Discord
  * only lets members hand out roles below their own highest role.
  * Safe to re-run — reuses roles by name.
  *

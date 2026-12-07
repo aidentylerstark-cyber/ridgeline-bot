@@ -53,7 +53,7 @@ interface Department {
   name: string;
   address: string;
   blurb: string;
-  /** Roles (besides the CEO/COO, who see everything) that read and answer this desk. */
+  /** Roles (besides leadership, who see everything) that read and answer this desk. */
   roles: string[];
   /** Roles pinged when new mail arrives. */
   notify: string[];

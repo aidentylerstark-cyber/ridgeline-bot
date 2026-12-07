@@ -42,5 +42,5 @@ export const MODERATOR_PERMISSIONS: PermissionResolvable[] = [
   V.ViewAuditLog,
 ];
 
-/** CEO, COO and GTA:W Staff. */
+/** CEO, COO, President and GTA:W Staff. */
 export const ADMIN_PERMISSIONS: PermissionResolvable[] = [V.Administrator];
