@@ -24,7 +24,7 @@ import {
   type Role,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
 import { ARROW, findCategory, findRoom } from './rooms.js';
 import { cardMessage } from './cards.js';
@@ -91,9 +91,9 @@ export const DEPARTMENTS: Record<string, Department> = {
   management: {
     name: 'Management',
     address: 'management@pulsify.world',
-    blurb: 'Anything for the CEO and COO',
+    blurb: 'Anything for the CEO, COO and President',
     roles: [],
-    notify: ['CEO', 'COO'],
+    notify: LEADERSHIP_ROLES,
   },
 };
 

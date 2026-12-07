@@ -14,7 +14,7 @@ import {
   type Role,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
 import { cardMessage } from './cards.js';
 import { ARROW, categoryLabel, findCategory, findRoom } from './rooms.js';
@@ -32,7 +32,6 @@ export const PARTNER_CATEGORY = 'PARTNERS';
 export const PARTNER_COLOR = 0x4da3ff;
 export const GALLERY_ROOM = 'verified-partners';
 const ROOM_EMOJI = '🏢';
-const LEADERSHIP = ['CEO', 'COO'];
 
 const tagOf = (userId: string) => `[partner:${userId}]`;
 const TOPIC_BUSINESS = /^Private line between (.+?) and Pulsify leadership/;
@@ -76,9 +75,9 @@ export function representatives(partner: Partner): string[] {
   return [...(businessRoleOf(partner)?.members.keys() ?? [])];
 }
 
-const leadersOf = (guild: Guild) => LEADERSHIP.map((name) => guild.roles.cache.find((r) => r.name === name)).filter((r) => r !== undefined);
+const leadersOf = (guild: Guild) => LEADERSHIP_ROLES.map((name) => guild.roles.cache.find((r) => r.name === name)).filter((r) => r !== undefined);
 
-/** Who sees a partner room: the business role, the CEO and COO, and the bot. Nobody else. */
+/** Who sees a partner room: the business role, leadership (CEO, COO, President), and the bot. Nobody else. */
 function roomOverwrites(guild: Guild, role: Role): OverwriteResolvable[] {
   const V = PermissionFlagsBits;
   const staff = [V.ViewChannel, V.ReadMessageHistory, V.SendMessages, V.AttachFiles, V.EmbedLinks, V.ManageMessages];

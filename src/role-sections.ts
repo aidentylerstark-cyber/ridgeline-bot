@@ -1,6 +1,7 @@
-import type { Guild, GuildMember, Role } from 'discord.js';
+import { PermissionFlagsBits, type Guild, type GuildMember, type Role } from 'discord.js';
 import { GENRES } from './role-requests.js';
 import { PARTNER_ROLE, listPartners } from './partners.js';
+import { LEADERSHIP_ROLES, PRESIDENT_ROLE, brand } from './config.js';
 
 /**
  * The role list, top to bottom, split into sections by divider roles.
@@ -15,7 +16,7 @@ interface RoleSection {
 }
 
 export const ROLE_SECTIONS: RoleSection[] = [
-  { divider: '━━━━━ LEADERSHIP ━━━━━', roles: ['CEO', 'COO'] },
+  { divider: '━━━━━ LEADERSHIP ━━━━━', roles: LEADERSHIP_ROLES },
   { divider: '━━━━━━━ TEAM ━━━━━━━', roles: ['GTA:W Staff', 'Pulsify Employee', 'Moderator'] },
   // The tag, then each partner business's own role, A to Z.
   { divider: '━━━━━ PARTNERS ━━━━━', roles: [PARTNER_ROLE], dynamic: (guild) => listPartners(guild).map((p) => p.business) },
@@ -75,4 +76,27 @@ export async function arrangeRoles(guild: Guild): Promise<void> {
     throw new Error(`the bot's role must sit above all ${ordered.length} section roles — drag it to the top in Server Settings → Roles`);
   }
   await guild.roles.setPositions(ordered.map((role, i) => ({ role: role.id, position: ordered.length - i })));
+}
+
+/**
+ * The President of Pulsify role: created if missing, Administrator like the CEO and COO, and placed directly
+ * under the COO. The CEO or COO hands it out in Server Settings. The running bot does this on start-up.
+ */
+export async function ensurePresidentRole(guild: Guild): Promise<Role> {
+  const existing = guild.roles.cache.find((r) => r.name === PRESIDENT_ROLE);
+  if (existing) return existing;
+  const role = await guild.roles.create({
+    name: PRESIDENT_ROLE,
+    colors: { primaryColor: brand.color },
+    hoist: true,
+    permissions: [PermissionFlagsBits.Administrator],
+    reason: 'Pulsify leadership',
+  });
+  console.log(`[Pulsify] Created role ${PRESIDENT_ROLE}`);
+  // Roles between here and the COO move down one, so this lands right beneath it.
+  const coo = guild.roles.cache.find((r) => r.name === 'COO');
+  if (coo && coo.position > 1) {
+    await role.setPosition(coo.position - 1).catch((err) => console.warn(`[Discord Bot] Couldn't move ${PRESIDENT_ROLE} under COO: ${err.message}`));
+  }
+  return role;
 }

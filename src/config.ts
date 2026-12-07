@@ -30,6 +30,11 @@ export const config = {
   port: Number(process.env.PORT ?? 5000),
 };
 
+/** The President's role. Sits directly under the COO with the same rights. */
+export const PRESIDENT_ROLE = 'President of Pulsify';
+/** Pulsify leadership, highest first. All Administrator; the title is what differs. */
+export const LEADERSHIP_ROLES = ['CEO', 'COO', PRESIDENT_ROLE];
+
 // Names, colours, links and voice follow the Pulsify Discord Server Brief.
 export const brand = {
   name: 'Pulsify',

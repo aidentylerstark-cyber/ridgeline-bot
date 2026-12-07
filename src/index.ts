@@ -5,7 +5,7 @@ import { commandDefinitions, handleCommand } from './commands.js';
 import { catchUpWelcomes, handleMemberJoin } from './welcome.js';
 import { faqIndexReply, faqReply, matchFaq } from './faq.js';
 import { registerLogging } from './logs.js';
-import { syncDividers } from './role-sections.js';
+import { ensurePresidentRole, syncDividers } from './role-sections.js';
 import { MAIL_PREFIX, handleMailButton, handleMailModal } from './mail.js';
 import { OPEN_SHEET_BUTTON, SHEET_MODAL, UPDATE_SHEET_BUTTON, handleOpenSheet, handleSheetSubmit } from './employees.js';
 import {
@@ -74,6 +74,7 @@ client.once(Events.ClientReady, async (c) => {
   } catch (err) {
     console.error('[Discord Bot] Failed to register commands:', err);
   }
+  await ensurePresidentRole(guild).catch((err) => console.error('[Discord Bot] Could not create the President role:', err));
   // #site-updates, where /update posts.
   await ensureUpdatesRoom(guild).catch((err) => console.error('[Discord Bot] Could not build #site-updates:', err));
   // Artist shops on merch.pulsify.world, mirrored into #merch-shops.

@@ -22,7 +22,7 @@ import {
   type StringSelectMenuInteraction,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
 import { buildCard } from './cards.js';
 import { findRoom } from './rooms.js';
@@ -114,7 +114,7 @@ const REQUESTABLE: Record<string, Requestable> = {
   },
 };
 
-const APPROVER_LABEL: Record<Approver, string> = { moderators: 'a moderator', leadership: 'the CEO or COO' };
+const APPROVER_LABEL: Record<Approver, string> = { moderators: 'a moderator', leadership: 'the CEO, COO or President' };
 
 /** The pinned panel in #role-request. */
 export function rolePanelMessage(): MessageCreateOptions {
@@ -309,7 +309,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
       ...(picked ? [{ name: 'Business', value: picked.business, inline: true }] : []),
       ...(known ? [{ name: PARTNER_ROOM_FIELD, value: `<#${known.room.id}>${picked ? '' : ' · already a partner: approving adds them to this room'}` }] : []),
       { name: req.question, value: answer },
-      { name: 'Who can approve', value: req.approver === 'leadership' ? 'CEO or COO' : 'Moderators, CEO or COO', inline: true },
+      { name: 'Who can approve', value: req.approver === 'leadership' ? 'CEO, COO or President' : 'Moderators, CEO, COO or President', inline: true },
       { name: 'In the server since', value: member.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:D>` : 'unknown', inline: true },
       { name: 'Account created', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:D>`, inline: true },
     ],
@@ -326,8 +326,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
   }
 }
 
-// By role, not Administrator: GTA:W Staff are admins too, but these requests stay with the CEO and COO.
-const LEADERSHIP_ROLES = ['CEO', 'COO'];
+// By role, not Administrator: GTA:W Staff are admins too, but these requests stay with leadership (LEADERSHIP_ROLES).
 
 function canDecide(reviewer: GuildMember, approver: Approver): boolean {
   const has = (names: string[]) => reviewer.roles.cache.some((r) => names.includes(r.name));

@@ -34,7 +34,7 @@ const CATEGORY = 'FRONT DESK';
 const TOPIC = `What's new on pulsify.world: features, fixes and changes, posted by ${brand.name}. Read-only.`;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** Who posts updates: the CEO, the COO and GTA:W Staff (the administrators). */
+/** Who posts updates: the CEO, the COO, the President and GTA:W Staff (the administrators). */
 const canPost = (member: GuildMember | undefined) => Boolean(member?.permissions.has(PermissionFlagsBits.Administrator));
 
 export function updatesRoom(guild: Guild): TextChannel | undefined {
@@ -93,7 +93,7 @@ function updateModal(): ModalBuilder {
 export async function handleUpdateCommand(interaction: ChatInputCommandInteraction): Promise<void> {
   const member = await interaction.guild?.members.fetch(interaction.user.id).catch(() => undefined);
   if (!canPost(member)) {
-    await interaction.reply({ content: 'Only the CEO, the COO and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: 'Only leadership and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(updateModal());
@@ -114,7 +114,7 @@ export async function handleUpdateSubmit(interaction: ModalSubmitInteraction): P
   const guild = interaction.guild;
   const member = await guild?.members.fetch(interaction.user.id).catch(() => undefined);
   if (!guild || !canPost(member)) {
-    await interaction.reply({ content: 'Only the CEO, the COO and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: 'Only leadership and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
