@@ -5,7 +5,7 @@ import { commandDefinitions, handleCommand } from './commands.js';
 import { catchUpWelcomes, handleMemberJoin } from './welcome.js';
 import { faqIndexReply, faqReply, matchFaq } from './faq.js';
 import { registerLogging } from './logs.js';
-import { syncDividers } from './role-sections.js';
+import { ensurePresidentRole, syncDividers } from './role-sections.js';
 import { MAIL_PREFIX, handleMailButton, handleMailModal } from './mail.js';
 import { OPEN_SHEET_BUTTON, SHEET_MODAL, UPDATE_SHEET_BUTTON, handleOpenSheet, handleSheetSubmit } from './employees.js';
 import {
@@ -20,6 +20,7 @@ import {
 } from './role-requests.js';
 import { onPartnerRolesChanged } from './partners.js';
 import { onArtistRoleChanged, startMerchSync } from './merch.js';
+import { UPDATE_MODAL, ensureUpdatesRoom, handleUpdateSubmit } from './updates.js';
 
 const client = new Client({
   intents: [
@@ -73,6 +74,9 @@ client.once(Events.ClientReady, async (c) => {
   } catch (err) {
     console.error('[Discord Bot] Failed to register commands:', err);
   }
+  await ensurePresidentRole(guild).catch((err) => console.error('[Discord Bot] Could not create the President role:', err));
+  // #site-updates, where /update posts.
+  await ensureUpdatesRoom(guild).catch((err) => console.error('[Discord Bot] Could not build #site-updates:', err));
   // Artist shops on merch.pulsify.world, mirrored into #merch-shops.
   startMerchSync(c).catch((err) => console.error('[Discord Bot] Merch sync failed to start:', err));
   // Greet anyone who joined while the bot was offline.
@@ -108,6 +112,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
     if (interaction.isModalSubmit()) {
       if (interaction.customId === SHEET_MODAL) return await handleSheetSubmit(interaction);
+      if (interaction.customId === UPDATE_MODAL) return await handleUpdateSubmit(interaction);
       if (interaction.customId.startsWith(REQUEST_MODAL_PREFIX)) return await handleRequestSubmit(interaction);
       if (interaction.customId.startsWith(MAIL_PREFIX)) return await handleMailModal(interaction);
       return await interaction.reply({ content: "That form isn't active any more.", flags: MessageFlags.Ephemeral });

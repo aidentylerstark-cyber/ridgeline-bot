@@ -14,7 +14,7 @@ import {
   type Role,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
 import { cardMessage } from './cards.js';
 import { ARROW, categoryLabel, findCategory, findRoom } from './rooms.js';
@@ -22,7 +22,7 @@ import { ARROW, categoryLabel, findCategory, findRoom } from './rooms.js';
 /**
  * Verified Business Partners: businesses that work with Pulsify. Each business has:
  *  - a role named after it (e.g. "Skybound Aviation"), listed in the PARTNERS role section;
- *  - one private room under PARTNERS that only that role, the CEO and the COO can see;
+ *  - one private room under PARTNERS that only that role, the CEO, the COO and the President can see;
  *  - one post in the #verified-partners forum (its logo is the gallery tile) listing the people who hold its role.
  * Everyone from a business also holds the Verified Business Partner tag. The room's topic names the business;
  * the business role is found by that name. Giving someone a business role by hand works too: the bot adds the tag.
@@ -32,7 +32,6 @@ export const PARTNER_CATEGORY = 'PARTNERS';
 export const PARTNER_COLOR = 0x4da3ff;
 export const GALLERY_ROOM = 'verified-partners';
 const ROOM_EMOJI = '🏢';
-const LEADERSHIP = ['CEO', 'COO'];
 
 const tagOf = (userId: string) => `[partner:${userId}]`;
 const TOPIC_BUSINESS = /^Private line between (.+?) and Pulsify leadership/;
@@ -76,9 +75,9 @@ export function representatives(partner: Partner): string[] {
   return [...(businessRoleOf(partner)?.members.keys() ?? [])];
 }
 
-const leadersOf = (guild: Guild) => LEADERSHIP.map((name) => guild.roles.cache.find((r) => r.name === name)).filter((r) => r !== undefined);
+const leadersOf = (guild: Guild) => LEADERSHIP_ROLES.map((name) => guild.roles.cache.find((r) => r.name === name)).filter((r) => r !== undefined);
 
-/** Who sees a partner room: the business role, the CEO and COO, and the bot. Nobody else. */
+/** Who sees a partner room: the business role, leadership (CEO, COO, President), and the bot. Nobody else. */
 function roomOverwrites(guild: Guild, role: Role): OverwriteResolvable[] {
   const V = PermissionFlagsBits;
   const staff = [V.ViewChannel, V.ReadMessageHistory, V.SendMessages, V.AttachFiles, V.EmbedLinks, V.ManageMessages];
@@ -100,7 +99,7 @@ async function ensureBusinessRole(guild: Guild, business: string): Promise<Role>
 
 /**
  * Bring a partner in line: its business role exists, anyone given access to the room one by one (the older way)
- * holds the role instead, and the room is shared with the role, the CEO and the COO only.
+ * holds the role instead, and the room is shared with the role, the CEO, the COO and the President only.
  */
 export async function syncPartner(partner: Partner): Promise<Role> {
   const guild = partner.room.guild;
@@ -143,7 +142,7 @@ export async function ensurePartnerCategory(guild: Guild) {
 }
 
 /**
- * Verify a new business: its role, its private room with the CEO and COO, and the welcome card there.
+ * Verify a new business: its role, its private room with the CEO, COO and President, and the welcome card there.
  * If the business is already a partner, the member joins it instead (`created` is false).
  */
 export async function openPartnerRoom(
@@ -167,7 +166,7 @@ export async function openPartnerRoom(
     name: `${ROOM_EMOJI}${ARROW}${businessSlug(business)}`,
     type: ChannelType.GuildText,
     parent: category.id,
-    topic: `Private line between ${business} and Pulsify leadership (CEO and COO): deals, ad spots, placements, merch and events. ${tagOf(member.id)}`.slice(0, 1024),
+    topic: `Private line between ${business} and Pulsify leadership (CEO, COO and President): deals, ad spots, placements, merch and events. ${tagOf(member.id)}`.slice(0, 1024),
     permissionOverwrites: roomOverwrites(guild, role),
     reason: `${PARTNER_ROLE} approved by ${approvedBy.user.username}`,
   });
@@ -183,7 +182,7 @@ export async function openPartnerRoom(
         title: `Welcome, ${business}`,
         description:
           `${member}, ${business} is now a **Verified Business Partner** of ${brand.name}. ` +
-          `This room is private: only ${role} and ${leaders.map((r) => `<@&${r.id}>`).join(' and ') || 'the CEO and COO'} can see it.\n\n` +
+          `This room is private: only ${role} and ${new Intl.ListFormat('en', { type: 'conjunction' }).format(leaders.map((r) => `<@&${r.id}>`)) || 'the CEO, COO and President'} can see it.\n\n` +
           'Use it for anything between your business and Pulsify: ads on the Pulsify stream, front-page placements, artist bookings, merch and events. ' +
           `Your business is now on show in ${findRoom(guild, GALLERY_ROOM) ?? `#${GALLERY_ROOM}`}. ` +
           `More of your people can request **Partner Employee** in ${findRoom(guild, 'role-request') ?? '#role-request'} to join this room.`,

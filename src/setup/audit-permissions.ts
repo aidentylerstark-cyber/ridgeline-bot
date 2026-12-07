@@ -1,5 +1,5 @@
 /**
- * Server-wide permissions, cleaned up: @everyone gets the member basics, CEO/COO/GTA:W Staff are
+ * Server-wide permissions, cleaned up: @everyone gets the member basics, CEO/COO/President/GTA:W Staff are
  * Administrator, Moderator gets the moderation set, and every other Pulsify role (Artist, Listener,
  * genres, dividers, Pulsify Employee, partners) carries none of its own: what those roles can see
  * is set room by room. Also lists rooms and roles no setup script knows about, to tidy by hand.
@@ -11,6 +11,7 @@
 import { ChannelType, PermissionsBitField, type PermissionResolvable, type Role } from 'discord.js';
 import { withGuild } from './connect.js';
 import { ADMIN_PERMISSIONS, EVERYONE_PERMISSIONS, MODERATOR_PERMISSIONS } from './permissions.js';
+import { LEADERSHIP_ROLES } from '../config.js';
 import { ROLE_SECTIONS } from '../role-sections.js';
 import { listPartners } from '../partners.js';
 import { MAIL_CATEGORY } from '../mail.js';
@@ -36,7 +37,7 @@ await withGuild(async (guild) => {
   const me = await guild.members.fetchMe();
 
   const wanted = new Map<string, PermissionResolvable[]>();
-  for (const name of ['CEO', 'COO', 'GTA:W Staff']) wanted.set(name, ADMIN_PERMISSIONS);
+  for (const name of [...LEADERSHIP_ROLES, 'GTA:W Staff']) wanted.set(name, ADMIN_PERMISSIONS);
   wanted.set('Moderator', MODERATOR_PERMISSIONS);
   for (const section of ROLE_SECTIONS) {
     for (const name of [section.divider, ...section.roles]) if (!wanted.has(name)) wanted.set(name, []);

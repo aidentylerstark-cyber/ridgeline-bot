@@ -46,7 +46,7 @@ const ROOMS = {
     name: ROLE_ROOM,
     topic:
       'Pick your sound: choose the genres you listen to and get their roles instantly. Request a role: Artist (approved by a moderator), ' +
-      'Pulsify Employee, Verified Business Partner or GTA:W Staff (approved by the CEO or COO). Use the menus in the pinned panel; you get a DM with the answer.',
+      'Pulsify Employee, Verified Business Partner or GTA:W Staff (approved by the CEO, COO or President). Use the menus in the pinned panel; you get a DM with the answer.',
   },
   facebrowser: {
     name: 'facebrowser',

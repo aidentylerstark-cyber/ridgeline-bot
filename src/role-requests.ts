@@ -22,7 +22,7 @@ import {
   type StringSelectMenuInteraction,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
 import { buildCard } from './cards.js';
 import { findRoom } from './rooms.js';
@@ -66,7 +66,7 @@ interface Requestable {
 const titleOf = (r: Requestable) => r.title ?? r.role;
 const PARTNER_ROOM_FIELD = 'Partner room';
 
-/** Roles members can ask for. Approval rules: moderators (or leadership) for Artist; CEO/COO only for the rest. */
+/** Roles members can ask for. Approval rules: moderators (or leadership) for Artist; CEO, COO and President only for the rest. */
 const REQUESTABLE: Record<string, Requestable> = {
   artist: {
     role: 'Artist',
@@ -114,7 +114,7 @@ const REQUESTABLE: Record<string, Requestable> = {
   },
 };
 
-const APPROVER_LABEL: Record<Approver, string> = { moderators: 'a moderator', leadership: 'the CEO or COO' };
+const APPROVER_LABEL: Record<Approver, string> = { moderators: 'a moderator', leadership: 'the CEO, COO or President' };
 
 /** The pinned panel in #role-request. */
 export function rolePanelMessage(): MessageCreateOptions {
@@ -309,7 +309,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
       ...(picked ? [{ name: 'Business', value: picked.business, inline: true }] : []),
       ...(known ? [{ name: PARTNER_ROOM_FIELD, value: `<#${known.room.id}>${picked ? '' : ' · already a partner: approving adds them to this room'}` }] : []),
       { name: req.question, value: answer },
-      { name: 'Who can approve', value: req.approver === 'leadership' ? 'CEO or COO' : 'Moderators, CEO or COO', inline: true },
+      { name: 'Who can approve', value: req.approver === 'leadership' ? 'CEO, COO or President' : 'Moderators, CEO, COO or President', inline: true },
       { name: 'In the server since', value: member.joinedTimestamp ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:D>` : 'unknown', inline: true },
       { name: 'Account created', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:D>`, inline: true },
     ],
@@ -326,8 +326,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
   }
 }
 
-// By role, not Administrator: GTA:W Staff are admins too, but these requests stay with the CEO and COO.
-const LEADERSHIP_ROLES = ['CEO', 'COO'];
+// By role, not Administrator: GTA:W Staff are admins too, but these requests stay with leadership (LEADERSHIP_ROLES).
 
 function canDecide(reviewer: GuildMember, approver: Approver): boolean {
   const has = (names: string[]) => reviewer.roles.cache.some((r) => names.includes(r.name));
@@ -346,7 +345,7 @@ export async function handleReviewButton(interaction: ButtonInteraction): Promis
     return void (await interaction.reply({ content: `Only ${APPROVER_LABEL[req.approver]} can decide **${req.role}** requests.`, flags: MessageFlags.Ephemeral }));
   }
 
-  // One decision per card: a double click, or the CEO and COO pressing at once, arrives as separate clicks.
+  // One decision per card: a double click, or the CEO, COO and President pressing at once, arrives as separate clicks.
   // The card must still be waiting, and nobody else may be deciding it right now.
   const cardId = interaction.message.id;
   if (deciding.has(cardId) || !JSON.stringify(interaction.message.components.map((c) => c.toJSON())).includes(PENDING_LINE)) {
@@ -400,7 +399,7 @@ async function decide(interaction: ButtonInteraction, req: Requestable, reviewer
     const slug = artistSlugFrom(answerOnCard(json, req.question) ?? '');
     if (slug) artistApproved(interaction.guild, slug, member.id).catch((err) => console.error('[Discord Bot] Merch post update failed:', err));
   }
-  // Partners: a new business gets its own private room with the CEO and COO plus a gallery card;
+  // Partners: a new business gets its own private room with the CEO, COO and President plus a gallery card;
   // someone from a business that is already a partner joins its room and its card.
   let partnerRoom: TextChannel | undefined;
   if (approved && member && json && (picked || req.lead)) {
@@ -446,7 +445,7 @@ async function decide(interaction: ButtonInteraction, req: Requestable, reviewer
     ?.send(
       approved
         ? `Your **${titleOf(req)}** request in the ${brand.name} server was approved. Welcome aboard.` +
-            (partnerRoom ? ` Your business's private room with the CEO and COO: ${partnerRoom}` : '')
+            (partnerRoom ? ` Your business's private room with the CEO, COO and President: ${partnerRoom}` : '')
         : `Your **${titleOf(req)}** request in the ${brand.name} server wasn't approved this time. Questions? Ask a moderator.`,
     )
     .catch(() => {}); // DMs closed; the decision still stands

@@ -14,6 +14,7 @@ const ROOM_EMOJI: Record<string, string> = {
   'tuning-in': '🎧',
   'role-request': '🏷️',
   facebrowser: '📱',
+  'site-updates': '🆕',
   'pulsify-mail': '📧',
   // THE FLOOR
   'the-lobby': '💬',

@@ -1,8 +1,8 @@
 /**
  * BUSINESS: the private side of running Pulsify.
- *  - #staff-announcements Employees and moderators read; the CEO and COO post company announcements.
+ *  - #staff-announcements Employees and moderators read; the CEO, COO and President post company announcements.
  *  - #employee-sheet   Pulsify Employees: the pinned button to file or update their sheet.
- *  - #employee-records CEO/COO only: all filed paperwork (records and payroll, incl. routing numbers).
+ *  - #employee-records CEO, COO and President only: all filed paperwork (records and payroll, incl. routing numbers).
  *  - #business-desk    Pulsify Employees: bookings, placements, stream ads and merch shops being worked.
  * The Pulsify Employee role is created here, below GTA:W Staff. Safe to re-run — reuses roles and rooms by name.
  *
@@ -86,12 +86,12 @@ await withGuild(async (guild) => {
   ];
   const category = await ensureCategory(guild, CATEGORY, employeesOnly);
 
-  // Company announcements from the CEO and COO: employees and moderators read, only admins (CEO, COO, GTA:W Staff) post.
+  // Company announcements from the CEO, COO and President: employees and moderators read, only admins (CEO, COO, President, GTA:W Staff) post.
   const moderator = guild.roles.cache.find((r) => r.name === 'Moderator');
   const announcements = await ensureRoom(guild, category, {
     name: 'staff-announcements',
     topic:
-      'Announcements for the whole Pulsify team, from the CEO and COO: new policies, schedule changes, team events, payroll dates and anything ' +
+      'Announcements for the whole Pulsify team, from the CEO, COO and President: new policies, schedule changes, team events, payroll dates and anything ' +
       'every employee and moderator needs to know. Read-only; questions go in business-desk or mod-chat.',
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
@@ -105,18 +105,18 @@ await withGuild(async (guild) => {
     name: SHEET_ROOM,
     topic:
       'File your Pulsify employee paperwork: name, phone number, position, Fleeca routing number and a character photo. ' +
-      'It goes privately to the CEO and COO for our records and for payroll. Changed something? Press the button again to update it.',
+      'It goes privately to the CEO, COO and President for our records and for payroll. Changed something? Press the button again to update it.',
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
       { id: team.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.AddReactions, V.CreatePublicThreads] },
       { id: bot, allow: [V.ViewChannel, V.SendMessages, V.EmbedLinks, V.AttachFiles, V.ManageMessages, V.PinMessages] },
     ],
   });
-  // CEO and COO see this through Administrator; nobody else, employees included.
+  // CEO, COO and President see this through Administrator; nobody else, employees included.
   const recordsRoom = await ensureRoom(guild, category, {
     name: RECORDS_ROOM,
     topic:
-      'CEO and COO only. Every employee\'s paperwork on file, newest version only: name, phone number, position, Fleeca routing number, photo and badge. ' +
+      'CEO, COO and President only. Every employee\'s paperwork on file, newest version only: name, phone number, position, Fleeca routing number, photo and badge. ' +
       'Use it for records and to pay the team. Employees file it through the buttons in employee-paperwork.',
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },

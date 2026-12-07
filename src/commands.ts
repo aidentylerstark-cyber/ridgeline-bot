@@ -9,6 +9,7 @@ import { joinCardMessage, linkButtons, welcomePanelMessage } from './welcome.js'
 import { FAQ, faqIndexReply, faqReply, findFaq } from './faq.js';
 import { brand } from './config.js';
 import { MERCH_ROOM, artistName, artistSlugFrom, setArtistLink } from './merch.js';
+import { UPDATES_ROOM, handleUpdateCommand } from './updates.js';
 
 export const commandDefinitions = [
   new SlashCommandBuilder().setName('links').setDescription(`Get the ${brand.name} website and merch shop links`),
@@ -43,6 +44,10 @@ export const commandDefinitions = [
         .setDescription('Stop tagging anyone on an artist page')
         .addStringOption((o) => o.setName('page').setDescription('The artist page, e.g. https://pulsify.world/artists/aiden').setRequired(true)),
     ),
+  new SlashCommandBuilder()
+    .setName('update')
+    .setDescription(`Post a site update in #${UPDATES_ROOM} (leadership)`)
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 ].map((c) => c.toJSON());
 
 const isStaff = (member: GuildMember) =>
@@ -78,7 +83,7 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
     case 'merch': {
       const staff = interaction.guild && (await interaction.guild.members.fetch(interaction.user.id).catch(() => undefined));
       if (!interaction.guild || !staff || !isStaff(staff)) {
-        await interaction.reply({ content: 'Only moderators, the CEO, the COO and GTA:W Staff can do that.', flags: MessageFlags.Ephemeral });
+        await interaction.reply({ content: 'Only moderators, leadership and GTA:W Staff can do that.', flags: MessageFlags.Ephemeral });
         return;
       }
       const page = interaction.options.getString('page', true);
@@ -113,6 +118,10 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
       );
       return;
     }
+
+    case 'update':
+      await handleUpdateCommand(interaction);
+      return;
 
     default:
       await interaction.reply({ content: 'Unknown command.', flags: MessageFlags.Ephemeral });

@@ -1,6 +1,6 @@
 /**
  * BACK OFFICE: the staff-only category — staff chat, reports, and the bot's log rooms.
- * Visible to the Moderator role (created here, below GTA:W Staff) and to the CEO, COO and GTA:W Staff via Administrator.
+ * Visible to the Moderator role (created here, below GTA:W Staff) and to the CEO, COO, President and GTA:W Staff via Administrator.
  * Also moves Discord's community moderator channel to #mod-chat and removes the old #moderator-only.
  * (#staff-announcements lives in BUSINESS; see setup:business.)
  * Safe to re-run — reuses roles and rooms by name.
@@ -22,7 +22,7 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
   {
     name: 'mod-chat',
     topic:
-      'The moderation room: CEO, COO, GTA:W Staff and moderators. Plan, hand off shifts and talk through reports, members and anything that should not be public. ' +
+      'The moderation room: CEO, COO, President, GTA:W Staff and moderators. Plan, hand off shifts and talk through reports, members and anything that should not be public. ' +
       "Discord's community and safety notices land here too.",
     botPosts: false,
   },
@@ -36,7 +36,7 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
   {
     name: REVIEW_ROOM,
     topic:
-      'Role requests from #role-request, one card each with the member\'s answer. Moderators decide Artist; only the CEO or COO can decide ' +
+      'Role requests from #role-request, one card each with the member\'s answer. Moderators decide Artist; only the CEO, COO or President can decide ' +
       'Pulsify Employee, Verified Business Partner and GTA:W Staff. Press Approve or Deny; the member gets a DM and the role change shows in mod-log.',
     botPosts: false,
   },

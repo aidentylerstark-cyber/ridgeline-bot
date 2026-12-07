@@ -6,7 +6,7 @@
  *  - Brings every partner in line: its own business role (PARTNERS role section), room access by that role,
  *    rooms A to Z, and a gallery post (with the logo from its request when one was sent).
  *  - Refreshes the pinned #role-request panel.
- * Each approved partner's private room (its role + CEO + COO) is opened by the bot on approval.
+ * Each approved partner's private room (its role + CEO + COO + President) is opened by the bot on approval.
  * Safe to re-run.
  *
  *   npm run setup:partners
@@ -45,7 +45,7 @@ import { REVIEW_ROOM, ROLE_ROOM, rolePanelMessage } from '../role-requests.js';
 import { findCategory, findRoom, roomLabel } from '../rooms.js';
 
 const GUIDELINES =
-  'The businesses Pulsify works with, each verified by the CEO and COO: ad partners on the Pulsify stream, venues that book artists, sponsors. ' +
+  'The businesses Pulsify works with, each verified by the CEO, COO and President: ad partners on the Pulsify stream, venues that book artists, sponsors. ' +
   'One post per business. Read-only; want your business here? Request Verified Business Partner in role-request.';
 
 /** Every text in a message's components, in order. */
