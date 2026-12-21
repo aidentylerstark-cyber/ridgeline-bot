@@ -75,6 +75,9 @@ async function moveLinks(guild: Guild, oldId: string, newId: string) {
   if (!guild.features.includes(GuildFeature.Community)) return;
   const route = Routes.guildOnboarding(guild.id);
   const data = (await guild.client.rest.get(route)) as APIGuildOnboarding;
+  // Inactive onboarding drafts can be below Discord's minimum channel count.
+  // They have no live links. Leave them intact for the next onboarding build.
+  if (!data.enabled) return;
   if (!data.default_channel_ids.includes(oldId) && !data.prompts.some((p) => p.options.some((o) => o.channel_ids.includes(oldId)))) return;
   const prompts = data.prompts.map((p) => ({
     ...p,
@@ -118,25 +121,38 @@ export async function mergeFrontDesk(guild: Guild) {
     await guild.channels.fetch();
   }
 
-  const welcome = frontRoom(guild, front.id, 'welcome');
+  await refreshWelcome(guild, front.id).catch(() => console.warn('[Pulsify] Check welcome pin separately'));
+  if (!start || !legacy) return;
+  await retireRolePanel(guild, legacy, start);
+}
+
+async function refreshWelcome(guild: Guild, parentId: string) {
+  const welcome = frontRoom(guild, parentId, 'welcome');
   if (welcome) {
     const intro = await pinned(welcome, (m) => JSON.stringify(m.components).includes('Find your way around'));
     if (intro && !JSON.stringify(intro.components).includes('pick genres, request roles, book an artist')) {
       await replace(intro, welcomePanelMessage(guild));
     }
   }
-  if (!start || !legacy) return;
+}
+
+async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextChannel) {
   // Archive only the read-only public panel created by the bot. Keep custom access arrangements intact.
   const redirect = 'Choose your genres and request roles in <#' + start.id + '>.';
   const oldPin = await pinned(legacy, (m) => roles(m) || JSON.stringify(m.components).includes(redirect));
+  const originalTopic = legacy.topic?.startsWith('Pick your sound: choose the genres you listen to and get their roles instantly.');
   if (
-    !oldPin ||
+    (!oldPin && !originalTopic) ||
     legacy.permissionsFor(guild.roles.everyone)?.has(V.SendMessages) ||
-    legacy.permissionOverwrites.cache.some((o) => o.id !== guild.id && o.id !== guild.client.user.id && o.allow.has(V.ViewChannel))
+    legacy.permissionOverwrites.cache.some((o) => {
+      if (o.id === guild.id || o.id === guild.client.user.id || !o.allow.has(V.ViewChannel)) return false;
+      // An administrator already bypasses overwrites, so this is not an extra audience.
+      return !guild.roles.cache?.get(o.id)?.permissions.has(V.Administrator);
+    })
   )
     throw new Error('Review old role panel');
   // If Discord refuses an onboarding edit, old links still lead to the working controls.
-  if (roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
+  if (oldPin && roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
   await moveLinks(guild, legacy.id, start.id);
   await legacy.permissionOverwrites.edit(
     guild.roles.everyone,

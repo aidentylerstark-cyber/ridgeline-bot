@@ -75,7 +75,7 @@ client.once(Events.ClientReady, async (c) => {
     await guild.commands.set(commandDefinitions);
     console.log('[Pulsify] Commands registered:', commandDefinitions.length);
     // One-time, edit-only consolidation on the existing Pulsify server. No setup or feed provisioning.
-    const upgrading = guild.id === PULSIFY_GUILD_ID && read('frontDesk:v1') !== 'complete';
+    const upgrading = guild.id === PULSIFY_GUILD_ID && read('frontDesk:v2') !== 'complete';
     if (guild.id === PULSIFY_GUILD_ID) {
       let migrationFailed = false;
       if (upgrading) {
@@ -94,7 +94,7 @@ client.once(Events.ClientReady, async (c) => {
       };
       const result = await checkGuide();
       setInterval(() => { if (ready()) void checkGuide(); }, 300_000).unref();
-      if (upgrading) save('frontDesk:v1', !migrationFailed && result.ok ? 'complete' : 'review');
+      if (upgrading) save('frontDesk:v2', !migrationFailed && result.ok ? 'complete' : 'review');
       console.log('[Pulsify] Front desk verification', result.text);
     }
     initialized = true;

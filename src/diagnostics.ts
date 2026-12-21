@@ -8,7 +8,7 @@ import { read } from './state.js';
 
 export function diagnostics(guild: Guild): string[] {
   const issues: string[] = [];
-  if (read('frontDesk:v1') === 'review') issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
+  if (read('frontDesk:v2') === 'review') issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
   const bot = guild.members.me;
   if (!bot?.permissions.has(V.ManageRoles)) issues.push('Missing Manage Roles');
   if (!bot?.permissions.has(V.ManageChannels)) issues.push('Missing Manage Channels');

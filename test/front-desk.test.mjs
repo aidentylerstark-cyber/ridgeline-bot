@@ -227,3 +227,27 @@ test('live diagnostics never display private Discord error details', async () =>
   assert.match(result.text, /50013/);
   assert.doesNotMatch(result.text, /private message/);
 });
+
+test('a disabled onboarding draft and unrelated welcome pin cannot strand the duplicate guide', async () => {
+  const { guild, welcome, old, changes } = fixture();
+  guild.features = ['COMMUNITY'];
+  welcome.messages.fetchPins = async () => {
+    throw new Error('no access');
+  };
+  guild.client.rest = {
+    get: async () => ({ enabled: false, default_channel_ids: [old.id], prompts: [] }),
+    put: async () => assert.fail('never rewrite inactive onboarding'),
+  };
+  await mergeFrontDesk(guild);
+  assert.equal(old.visible, false);
+  assert.deepEqual(changes, ['edited start-here', 'edited role-request', 'hidden role-request']);
+});
+
+test('a read-only legacy room with the original bot topic can be retired after its pin was removed', async () => {
+  const { guild, old } = fixture();
+  old.messages.fetchPins = async () => ({ items: [] });
+  await assert.rejects(mergeFrontDesk(guild), /Review old role panel/);
+  old.topic = 'Pick your sound: choose the genres you listen to and get their roles instantly. Request a role: Artist';
+  await mergeFrontDesk(guild);
+  assert.equal(old.visible, false);
+});
