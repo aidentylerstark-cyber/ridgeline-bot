@@ -26,6 +26,13 @@ After deploying, the Discord server owner can run **/setup**. Review every role 
 
 The alert rules are heuristics and require human review. Alerts contain a link to the original message and the reason. They do not quote the message. Edited and deleted message content logging is disabled unless specific public text room IDs are listed in `PUBLIC_LOG_CHANNEL_IDS`. Private channels and threads are excluded.
 
+## Discord artwork
+
+- The [1600 × 900 skyline](assets/pulsify-banner.jpg) appears when the welcome panel is built and when the owner installs the pinned Start Here guide with file access. To replace the actual server banner separately, run `npm run setup:banner -- --apply=GUILD_ID` (or `node dist/setup/build-banner.js --apply=GUILD_ID` in production) with the numeric server ID. This requires Manage Server and Discord's Banner feature. Startup never changes the guild banner.
+- New welcome cards use the member's Discord avatar. Employee passes use the submitted character photo and omit phone and routing details. Those fields stay in the restricted directory. Existing badges are refreshed on the next filing.
+- Station 327 uses the current record's cover or artist photo. The weekly poster uses the number-one artist's photo. Both private lookups and public feeds keep the track details and links in Discord text. The waveforms are decorative.
+- Music images come from Pulsify's public media store. Explicit records, flagged or unclassified artwork, unsupported sources and failed downloads fall back to the Pulse logo. The bot can still post the music text without file permissions. Published charts are never automatically reposted for a design change.
+
 ## Commands
 
 | Command | Purpose |

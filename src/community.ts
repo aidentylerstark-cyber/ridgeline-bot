@@ -14,7 +14,7 @@ import { brand } from './config.js';
 import { cardMessage, linkRooms } from './cards.js';
 import { FAQ, faqReply } from './faq.js';
 import { composeModal } from './mail.js';
-import { chartCard, radio, releases } from './feeds.js';
+import { chartCard, musicMessage, radio, releases } from './feeds.js';
 import { rolePanelMessage } from './role-requests.js';
 
 export const communityCommands = [
@@ -100,19 +100,17 @@ export async function communityAction(i: ChatInputCommandInteraction | ButtonInt
   if (!['radio', 'charts', 'releases'].includes(key))
     return void (await i.reply({ content: 'Use /help to open the guide.', flags: MessageFlags.Ephemeral }));
   await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const card =
-    key === 'radio'
-      ? await radio()
-      : key === 'charts'
-        ? (await chartCard()).card
-        : {
-            color: brand.color,
-            title: 'Out now',
-            description:
-              (await releases())
-                .slice(0, 8)
-                .map((i) => i.line)
-                .join('\n') || 'No releases yet.',
-          };
-  await i.editReply({ components: cardMessage(card).components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+  const payload =
+    key === 'releases'
+      ? cardMessage({
+          color: brand.color,
+          title: 'Out now',
+          description:
+            (await releases())
+              .slice(0, 8)
+              .map((i) => i.line)
+              .join('\n') || 'No releases yet.',
+        })
+      : await musicMessage(key === 'radio' ? await radio() : await chartCard(), i.appPermissions?.has('AttachFiles') ?? true);
+  await i.editReply({ components: payload.components, files: payload.files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
 }

@@ -21,7 +21,8 @@
     "setup:permissions": "tsx src/setup/audit-permissions.ts",
     "setup:merch": "tsx src/setup/build-merch.ts",
     "test": "npm run build && node --test test/*.test.mjs",
-    "setup:community": "tsx src/setup/build-community.ts"
+    "setup:community": "tsx src/setup/build-community.ts",
+    "setup:banner": "tsx src/setup/build-banner.ts"
   },
   "engines": {
     "node": ">=24"
@@ -29,11 +30,11 @@
   "dependencies": {
     "@napi-rs/canvas": "^1.0.13",
     "discord.js": "^14.27.0",
-    "dotenv": "^18.0.9"
+    "dotenv": "^18.0.9",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@types/node": "^24",
-    "sharp": "^0.35.5",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3"
   }

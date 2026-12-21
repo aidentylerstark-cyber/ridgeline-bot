@@ -12,7 +12,7 @@ import {
   type MessageCreateOptions,
 } from 'discord.js';
 import { brand, config } from './config.js';
-import { ICON_URL, WORDMARK_URL, iconFile, wordmarkFile } from './assets.js';
+import { ICON_URL, BANNER_URL, iconFile, bannerFile } from './assets.js';
 import { renderJoinCard } from './join-card-image.js';
 import { findRoom } from './rooms.js';
 
@@ -32,7 +32,7 @@ export function linkButtons(): ActionRowBuilder<ButtonBuilder> {
 
 type V2Message = MessageCreateOptions & { flags: MessageFlags.IsComponentsV2 };
 
-/** The pinned welcome in #welcome: wordmark banner, who we are, a map of the rooms, merch, the city line, and the brief's (( )) line. */
+/** The pinned welcome in #welcome: skyline banner, who we are, a map of the rooms, merch, the city line, and the brief's (( )) line. */
 export function welcomePanelMessage(guild?: Guild | null): V2Message {
   // Only rooms that exist are listed, so the map never points at something that isn't built yet.
   const line = (name: string, text: string) => (findRoom(guild, name) ? `${room(guild, name)} · ${text}` : null);
@@ -55,7 +55,7 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
 
   const container = new ContainerBuilder()
     .setAccentColor(brand.color)
-    .addMediaGalleryComponents((g) => g.addItems((i) => i.setURL(WORDMARK_URL).setDescription('Pulsify')))
+    .addMediaGalleryComponents((g) => g.addItems((i) => i.setURL(BANNER_URL).setDescription('Pulsify · The Sound of Los Santos')))
     .addSectionComponents((sec) =>
       sec
         .addTextDisplayComponents((t) =>
@@ -90,7 +90,7 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
     .addTextDisplayComponents((t) => t.setContent(`-# ${brand.ooc}`))
     .addActionRowComponents(linkButtons())
     .addTextDisplayComponents((t) => t.setContent(`-# ${brand.footer}`));
-  return { components: [container], files: [wordmarkFile(), iconFile()], flags: MessageFlags.IsComponentsV2 };
+  return { components: [container], files: [bannerFile(), iconFile()], flags: MessageFlags.IsComponentsV2 };
 }
 
 /** The pinned house rules (text from the brief). */
@@ -176,7 +176,7 @@ export async function joinCardMessage(member: GuildMember, position = member.gui
   const image = await renderJoinCard({
     name: member.displayName,
     avatarUrl: member.displayAvatarURL({ extension: 'png', size: 512 }),
-    ordinal: ord,
+    position,
   }).catch((err: unknown) => {
     console.error(`[Discord Bot] Join card image failed for ${member.user.tag}, welcoming without it:`, err);
     return null;

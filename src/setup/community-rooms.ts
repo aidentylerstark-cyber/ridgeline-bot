@@ -1,4 +1,5 @@
-import { type Guild, ChannelType, PermissionFlagsBits as V } from 'discord.js';
+import { type Guild, ChannelType, MediaGalleryBuilder, PermissionFlagsBits as V } from 'discord.js';
+import { BANNER_URL, bannerFile } from '../assets.js';
 import { feeds } from '../feeds.js';
 import { findCategory, findRoom, roomLabel, slugOf } from '../rooms.js';
 import { save } from '../state.js';
@@ -40,7 +41,13 @@ export async function installCommunity(guild: Guild) {
         (p) => p.message.author.id === guild.client.user.id && JSON.stringify(p.message.components).includes('guide:topics'),
       );
       const panel = guide(guild);
-      if (current) await current.message.edit({ components: panel.components });
+      if (room.permissionsFor(guild.client.user)?.has(V.AttachFiles)) {
+        panel.components.unshift(
+          new MediaGalleryBuilder().addItems((item) => item.setURL(BANNER_URL).setDescription('Pulsify · The Sound of Los Santos')),
+        );
+        panel.files = [bannerFile()];
+      }
+      if (current) await current.message.edit({ components: panel.components, files: panel.files, attachments: [] });
       else await (await room.send(panel)).pin();
     } else save('feedRoom:' + name, room.id);
     console.log(name.toUpperCase().replaceAll('-', '_') + '_CHANNEL_ID=' + room.id);

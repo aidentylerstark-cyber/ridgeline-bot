@@ -295,7 +295,7 @@ export async function handleSheetSubmit(interaction: ModalSubmitInteraction): Pr
           .replace(/[^a-z]/g, '') || 'png';
       const photoName = `employee-photo.${ext}`;
       const employeeNo = (previous && parseCard(previous).employeeNo) || (await nextEmployeeNo(channel));
-      const badge = await renderEmployeeBadge({ ...sheet, photo, employeeNo });
+      const badge = await renderEmployeeBadge({ name: sheet.name, position: sheet.position, photo, employeeNo });
       const payload = {
         components: [directoryCard(member, sheet, employeeNo, photoName)],
         files: [new AttachmentBuilder(badge, { name: 'employee-badge.png' }), new AttachmentBuilder(photo, { name: photoName })],

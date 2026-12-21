@@ -505,14 +505,21 @@ test('feeds skip old releases, publish one new release and one chart, and edit t
   };
   for (const key of ['out-now', 'the-pulsify-10', 'on-air']) {
     const feed = room(key, key);
+    feed.permissionsFor = () => bits(V.ViewChannel, V.AttachFiles);
     feed.send = async (m) => {
-      wire(m);
+      const serialized = JSON.stringify(wire(m));
+      if (key !== 'out-now') {
+        assert.equal(m.files.length, 1);
+        assert.ok(serialized.includes('attachment://' + m.files[0].name));
+      }
       sends++;
       return { id: 'posted' };
     };
     feed.messages.edit = async (id, m) => {
       assert.equal(id, 'posted');
-      wire(m);
+      assert.deepEqual(m.attachments, []);
+      assert.equal(m.files[0].name, 'station-327.png');
+      assert.match(JSON.stringify(wire(m)), /New song/);
       edits++;
       return { id };
     };
@@ -572,8 +579,10 @@ test('reviewed setup applies once, restricts archive access and pins one guide',
     pins = 0;
   const start = guild.channels.cache.get('guide');
   start.messages.fetchPins = async () => ({ items: [] });
+  start.permissionsFor = () => bits(V.ViewChannel, V.AttachFiles);
   start.send = async (p) => {
-    wire(p);
+    assert.equal(p.files[0].name, 'pulsify-banner.jpg');
+    assert.match(JSON.stringify(wire(p)), /attachment:\/\/pulsify-banner.jpg/);
     return { pin: async () => pins++ };
   };
   archive.permissionOverwrites.set = async (rules) => {
@@ -604,4 +613,92 @@ test('reviewed setup applies once, restricts archive access and pins one guide',
   await applySetup({ ...owner, customId });
   assert.match(receipt.content, /fresh preview/);
   assert.equal(pins, 1);
+});
+
+test('skyline, welcome and staff pass render with missing images and long names', async () => {
+  const { default: sharp } = await import('sharp');
+  const { welcomePanelMessage } = await import('../dist/welcome.js');
+  const { renderEmployeeBadge } = await import('../dist/employee-badge.js');
+  const { renderJoinCard } = await import('../dist/join-card-image.js');
+  const panel = welcomePanelMessage();
+  assert.match(JSON.stringify(wire(panel)), /attachment:\/\/pulsify-banner.jpg/);
+  const banner = await sharp(panel.files[0].attachment).metadata();
+  assert.deepEqual([banner.width, banner.height], [1600, 900]);
+  const name = 'Very long name '.repeat(5);
+  const join = await sharp(await renderJoinCard({ name, position: 10000, avatarUrl: 'invalid' })).metadata();
+  assert.deepEqual([join.width, join.height], [1440, 360]);
+  const input = { name, position: 'Artist Relations', employeeNo: 12, photo: Buffer.from('invalid') };
+  const badge = await renderEmployeeBadge(input);
+  const info = await sharp(badge).metadata();
+  assert.deepEqual([info.width, info.height], [1100, 620]);
+  assert.deepEqual(await renderEmployeeBadge({ ...input, phone: 'private', routing: 'private' }), badge);
+});
+
+test('music cards only fetch approved Pulsify artwork and keep text links when images fail', async (t) => {
+  const { musicMessage, radio, chartCard } = await import('../dist/feeds.js');
+  const { artworkUrl } = await import('../dist/music-image.js');
+  const { communityAction } = await import('../dist/community.js');
+  const track = {
+    id: 1,
+    title: 'Example',
+    artistName: 'Pulsify',
+    hasSensitiveArtwork: false,
+    isExplicit: false,
+    coverUrl: '/api/storage/files/cover.jpg',
+    artistAvatarUrl: '/api/storage/files/artist.webp',
+  };
+  for (const overrides of [
+    { hasSensitiveArtwork: true },
+    { hasSensitiveArtwork: undefined },
+    { isExplicit: true },
+    { coverUrl: 'https://other.example/api/storage/files/cover.png' },
+    { coverUrl: '/api/station/stream' },
+  ])
+    assert.equal(artworkUrl({ ...track, ...overrides }, 'coverUrl'), undefined);
+  const downloads = [];
+  let onAir = true;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.includes('station/')) return Response.json({ onAir, current: track, next: null });
+    if (url.includes('editions/')) return Response.json({ weekStart: '2026-11-02', number: 2, entries: [{ rank: 1, track }] });
+    if (url.includes('editions')) return Response.json([{ weekStart: '2026-11-02' }]);
+    downloads.push(url);
+    return url.endsWith('.jpg') ? new Response(picture) : new Response('missing', { status: 404 });
+  });
+  const station = await radio();
+  const chart = await chartCard();
+  const text = await musicMessage(station, false);
+  assert.match(JSON.stringify(wire(text)), /Listen on Pulsify/);
+  assert.equal(text.files.length, 0);
+  assert.deepEqual(downloads, []);
+  for (const key of ['radio', 'charts']) {
+    let reply;
+    await communityAction(
+      {
+        deferReply: async () => {},
+        editReply: async (m) => {
+          reply = m;
+        },
+      },
+      key,
+    );
+    const body = JSON.stringify(wire(reply));
+    assert.ok(body.includes('attachment://' + reply.files[0].name));
+    assert.match(body, /Example/);
+    assert.deepEqual(reply.allowedMentions.parse, []);
+  }
+  assert.deepEqual(downloads, ['https://pulsify.world' + track.coverUrl, 'https://pulsify.world' + track.artistAvatarUrl]);
+  onAir = false;
+  const offline = await musicMessage(await radio());
+  assert.match(JSON.stringify(wire(offline)), /Off air/);
+  assert.doesNotMatch(JSON.stringify(wire(offline)), /Example/);
+  assert.equal(downloads.length, 2);
+  const failed = await musicMessage({
+    ...chart,
+    art: undefined,
+    render: async () => {
+      throw new Error();
+    },
+  });
+  assert.equal(failed.files.length, 0);
+  assert.match(JSON.stringify(wire(failed)), /See the chart/);
 });

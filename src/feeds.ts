@@ -1,6 +1,7 @@
-import { ChannelType, escapeMarkdown, type Guild, type TextChannel } from 'discord.js';
+import { AttachmentBuilder, ChannelType, escapeMarkdown, type Guild, type TextChannel } from 'discord.js';
 import { brand } from './config.js';
-import { cardMessage } from './cards.js';
+import { artworkUrl, musicArtwork, renderChart, renderRadio, type MusicTrack } from './music-image.js';
+import { cardMessage, type Card } from './cards.js';
 import { findRoom } from './rooms.js';
 import { read, save, serial } from './state.js';
 
@@ -10,7 +11,7 @@ export const feeds = {
   'on-air': 'Now playing on Station 327. This card updates in place.',
 };
 type Feed = keyof typeof feeds;
-type Release = { id: number; title: string; artistName: string; releasedAt: string; isExplicit?: boolean; albumId?: number; kind?: string };
+type Release = MusicTrack & { id: number; releasedAt: string; albumId?: number; kind?: string };
 type Station = { onAir: boolean; current: Release | null; next: Release | null };
 type Chart = { number: number; weekStart: string; entries: { rank: number; track: Release }[] };
 
@@ -24,15 +25,42 @@ function title(r: Release) {
   return clean(r.title) + ' · ' + clean(r.artistName) + (r.isExplicit ? ' (explicit)' : '');
 }
 
+interface MusicPost {
+  card: Card;
+  name: string;
+  art?: string;
+  render: (image?: Buffer) => Promise<Buffer>;
+}
+
+// Render only after deduplication. The text and links remain available without images.
+export async function musicMessage(post: MusicPost, attach = true) {
+  if (attach) {
+    try {
+      const png = await post.render(await musicArtwork(post.art));
+      const file = new AttachmentBuilder(png, { name: post.name, description: post.card.title });
+      return cardMessage({ ...post.card, image: 'attachment://' + post.name }, [file]);
+    } catch {
+      console.warn('[Pulsify] Artwork unavailable for', post.name);
+    }
+  }
+  return cardMessage(post.card);
+}
+
 export async function radio() {
   const station = await api<Station>('station/now-playing');
   if (typeof station.onAir !== 'boolean') throw new Error('Missing radio status');
+  const track = station.onAir ? station.current : null;
   return {
-    eyebrow: '📻 Pulse Radio · ' + brand.stationDial,
-    title: !station.onAir ? 'Off air' : station.current ? title(station.current) : 'Live on Pulsify',
-    description:
-      (station.onAir && station.next ? 'Up next · ' + title(station.next) + '\n\n' : '') + '[Listen on Pulsify](' + brand.links.stream + ')',
-    color: brand.color,
+    name: 'station-327.png',
+    art: artworkUrl(track, 'coverUrl') ?? artworkUrl(track, 'artistAvatarUrl'),
+    render: (image?: Buffer) => renderRadio(track, station.onAir, image),
+    card: {
+      eyebrow: '📻 Pulse Radio · ' + brand.stationDial,
+      title: !station.onAir ? 'Off air' : station.current ? title(station.current) : 'Live on Pulsify',
+      description:
+        (station.onAir && station.next ? 'Up next · ' + title(station.next) + '\n\n' : '') + '[Listen on Pulsify](' + brand.links.stream + ')',
+      color: brand.color,
+    },
   };
 }
 
@@ -44,6 +72,9 @@ export async function chartCard() {
   const lines = chart.entries.slice(0, 10).map((e) => '**' + e.rank + '**  ' + title(e.track));
   return {
     key: chart.weekStart,
+    name: 'pulsify-10.png',
+    art: artworkUrl(chart.entries.find((e) => e.rank === 1)?.track ?? null, 'artistAvatarUrl'),
+    render: (image?: Buffer) => renderChart(chart.number, image),
     card: {
       color: brand.color,
       eyebrow: '🏆 The Pulsify 10 · Edition ' + chart.number,
@@ -76,15 +107,16 @@ export function feedRoom(guild: Guild, key: Feed) {
 
 async function publish(room: TextChannel, key: Feed) {
   const prefix = 'feed:' + room.id + ':' + key;
+  const attach = room.permissionsFor(room.client.user)?.has('AttachFiles') ?? false;
   if (key === 'on-air') {
-    const card = await radio();
+    const post = await radio();
     const previous = read<{ id: string; content: string; checked: number }>(prefix);
-    const content = JSON.stringify(card);
+    const content = JSON.stringify([post.card, post.art, attach]);
     if (previous?.content === content && Date.now() - previous.checked < 600000) return;
-    const payload = cardMessage(card);
+    const payload = await musicMessage(post, attach);
     const message = previous
       ? await room.messages
-          .edit(previous.id, { components: payload.components, allowedMentions: { parse: [] } })
+          .edit(previous.id, { components: payload.components, files: payload.files, attachments: [], allowedMentions: { parse: [] } })
           .catch((error: { code?: number }) => {
             if (error.code !== 10008) throw error;
             return undefined;
@@ -93,10 +125,10 @@ async function publish(room: TextChannel, key: Feed) {
     const id = message?.id ?? (await room.send(payload)).id;
     save(prefix, { id, content, checked: Date.now() });
   } else if (key === 'the-pulsify-10') {
-    const { key: week, card } = await chartCard();
-    if (read(prefix) === week) return;
-    await room.send(cardMessage(card));
-    save(prefix, week);
+    const post = await chartCard();
+    if (read(prefix) === post.key) return;
+    await room.send(await musicMessage(post, attach));
+    save(prefix, post.key);
   } else {
     const items = await releases();
     if (!items.length) return;
