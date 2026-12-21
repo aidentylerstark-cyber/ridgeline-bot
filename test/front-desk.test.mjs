@@ -275,3 +275,25 @@ test('legacy welcome screen points to Start Here when onboarding is unavailable'
   await mergeFrontDesk(guild);
   assert.equal(target, start.id);
 });
+
+test('a rejected link-only update can reuse the original linked room and archive the unlinked copy without posting', async () => {
+  const { guild, start, old, welcome, changes } = fixture();
+  guild.features = ['COMMUNITY'];
+  guild.client.rest = {
+    get: async () => ({ enabled: true, default_channel_ids: [old.id], prompts: [] }),
+    put: async (_, { body }) => {
+      assert.deepEqual(body, { default_channel_ids: [start.id] });
+      throw Object.assign(new Error('invalid onboarding'), { status: 400 });
+    },
+  };
+  start.edit = async ({ name, permissionOverwrites }) => {
+    assert.equal(old.name, '🧭➤start-here');
+    assert.match(JSON.stringify(old.message.components), /guide:topics/);
+    assert.ok(permissionOverwrites.find((o) => o.id === guild.id).deny & V.ViewChannel);
+    start.name = name;
+  };
+  await mergeFrontDesk(guild);
+  assert.equal(start.name, 'start-here-archive');
+  assert.match(JSON.stringify(welcome.message.components), /<#role-request>/);
+  assert.ok(changes.includes('renamed role-request'));
+});

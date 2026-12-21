@@ -88,7 +88,10 @@ async function moveLinks(guild: Guild, oldId: string, newId: string, progress: P
     await guild.editWelcomeScreen({ welcomeChannels });
     return;
   }
-  if (!data.default_channel_ids.includes(oldId) && !data.prompts.some((p) => p.options.some((o) => o.channel_ids.includes(oldId)))) return;
+  const answerRooms = data.prompts.flatMap((p) => p.options.map((o) => o.channel_ids));
+  const replaceDefaults = data.default_channel_ids.includes(oldId);
+  const replaceAnswers = answerRooms.some((ids) => ids.includes(oldId));
+  if (!replaceDefaults && !replaceAnswers) return;
   progress('onboarding-update');
   const prompts = data.prompts.map((p) => ({
     ...p,
@@ -113,15 +116,37 @@ async function moveLinks(guild: Guild, oldId: string, newId: string, progress: P
       );
     if (replacement) defaults.push(replacement.id);
   }
-  await guild.client.rest.put(route, {
-    body: { prompts, default_channel_ids: defaults, enabled: data.enabled, mode: data.mode },
-    reason: 'Move role choices to Start Here',
-  });
+  try {
+    await guild.client.rest.put(route, {
+      body: { ...(replaceAnswers && { prompts }), ...(replaceDefaults && { default_channel_ids: defaults }) },
+      reason: 'Move role choices to Start Here',
+    });
+  } catch (error) {
+    // Discord validates the entire onboarding configuration even for a link change.
+    // Only fall back after a definitive rejection, never an uncertain network failure.
+    if (!(error && typeof error === 'object' && 'status' in error && (error.status === 400 || error.status === 403))) throw error;
+    const destinations = [data.default_channel_ids, ...answerRooms];
+    if (destinations.every((ids) => !ids.includes(newId))) return 'keep-original';
+    progress('onboarding-conflict');
+    throw error;
+  }
 }
 
 // Fixed rollout phases for diagnosing a stalled duplicate. No Discord data belongs here.
 export type GuidePhase =
-  'layout' | 'pin' | 'identity' | 'visibility' | 'redirect' | 'onboarding' | 'onboarding-update' | 'welcome' | 'welcome-update' | 'archive';
+  | 'layout'
+  | 'pin'
+  | 'identity'
+  | 'visibility'
+  | 'redirect'
+  | 'onboarding'
+  | 'onboarding-update'
+  | 'welcome'
+  | 'welcome-update'
+  | 'archive'
+  | 'onboarding-conflict'
+  | 'reuse'
+  | 'transfer';
 type Progress = (step: GuidePhase) => void;
 
 /** Edit only recognised bot pins. Never create a room, send, re-pin, delete history or touch the staff queue. */
@@ -157,11 +182,11 @@ export async function mergeFrontDesk(guild: Guild, progress: Progress = () => {}
   await retireRolePanel(guild, legacy, start, progress);
 }
 
-async function refreshWelcome(guild: Guild, parentId: string) {
+async function refreshWelcome(guild: Guild, parentId: string, relink = false) {
   const welcome = frontRoom(guild, parentId, 'welcome');
   if (welcome) {
     const intro = await pinned(welcome, (m) => JSON.stringify(m.components).includes('Find your way around'));
-    if (intro && !JSON.stringify(intro.components).includes('pick genres, request roles, book an artist')) {
+    if (intro && (relink || !JSON.stringify(intro.components).includes('pick genres, request roles, book an artist'))) {
       await replace(intro, welcomePanelMessage(guild));
     }
   }
@@ -187,11 +212,52 @@ async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextCha
   // If Discord refuses an onboarding edit, old links still lead to the working controls.
   progress('redirect');
   if (oldPin && roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
-  await moveLinks(guild, legacy.id, start.id, progress);
+  if ((await moveLinks(guild, legacy.id, start.id, progress)) === 'keep-original') {
+    progress('reuse');
+    if (
+      !oldPin ||
+      process.env.START_HERE_CHANNEL_ID?.trim() ||
+      process.env.ROLE_REQUEST_CHANNEL_ID?.trim() ||
+      start.permissionsFor(guild.roles.everyone)?.has(V.SendMessages) ||
+      start.permissionOverwrites.cache.some((o) => o.id !== guild.id && o.id !== guild.client.user.id) ||
+      findRoom(guild, 'start-here-archive')
+    )
+      throw new Error('Check the configured guide before reusing the onboarding room');
+    await reuseOnboardingRoom(guild, legacy, oldPin, start, progress);
+    return;
+  }
   progress('archive');
   await legacy.permissionOverwrites.edit(
     guild.roles.everyone,
     { ViewChannel: false },
     { reason: 'Retire duplicate role panel after verifying Start Here' },
   );
+}
+
+// Keep Discord's original onboarding destination when it is the only linked room.
+// Upgrade its own pin and verify the replacement before archiving the unlinked copy.
+async function reuseOnboardingRoom(guild: Guild, legacy: TextChannel, pin: Message, start: TextChannel, progress: Progress) {
+  if (!combined(await replace(pin, panelFor(legacy)))) throw new Error('Incomplete replacement guide');
+  const reason = 'Keep the original Discord onboarding link and consolidate Start Here';
+  const original = { name: legacy.name, topic: legacy.topic };
+  const overrides = start.permissionOverwrites.cache.filter((o) => o.id !== guild.id).map((o) => o);
+  const everyone = start.permissionOverwrites.cache.get(guild.id);
+  const deny = (everyone?.deny.bitfield ?? 0n) | V.ViewChannel;
+  const allow = (everyone?.allow.bitfield ?? 0n) & ~V.ViewChannel;
+  progress('transfer');
+  await legacy.edit({ name: roomLabel('start-here'), topic: guideTopic, reason });
+  try {
+    await start.edit({
+      name: 'start-here-archive',
+      permissionOverwrites: [...overrides, { id: guild.id, type: 0, allow, deny }],
+      reason,
+    });
+  } catch (err) {
+    // Re-read before rolling back so a timeout after success cannot leave no visible guide.
+    const actual = await guild.channels.fetch(start.id, { force: true });
+    if (actual?.name === start.name && slugOf(actual.name) === 'start-here') await legacy.edit({ ...original, reason });
+    throw err;
+  }
+  await guild.channels.fetch();
+  await refreshWelcome(guild, legacy.parentId!, true);
 }
