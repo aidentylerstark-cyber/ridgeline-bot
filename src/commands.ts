@@ -1,3 +1,5 @@
+import { inspectState } from './state.js';
+import { handleAudit } from './audit.js';
 import { liveGuideStatus } from './setup/check-front-desk.js';
 import { previewSetup } from './setup/owner.js';
 import { communityCommands, communityAction } from './community.js';
@@ -15,6 +17,10 @@ export const commandDefinitions = [
   new SlashCommandBuilder()
     .setName('setup')
     .setDescription('Preview Pulsify community setup (server owner only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName('audit')
+    .setDescription('Private, read-only server access and sync report (administrators only)')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName('status')
@@ -65,10 +71,12 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
   switch (interaction.commandName) {
     case 'setup':
       return previewSetup(interaction);
+    case 'audit':
+      return handleAudit(interaction);
     case 'status': {
       const guild = interaction.guild;
       const member = guild?.members.cache.get(interaction.user.id);
-      if (!guild || !member || !moderator(member)) {
+      if (!guild || !member || !inspectState(() => moderator(member))) {
         await interaction.reply({ content: 'Staff only.', flags: MessageFlags.Ephemeral });
         return;
       }

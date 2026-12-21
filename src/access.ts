@@ -1,7 +1,7 @@
 import { ChannelType, OverwriteType, PermissionFlagsBits as V, type Guild, type GuildMember, type Role, type TextChannel } from 'discord.js';
 import { config, LEADERSHIP_ROLES } from './config.js';
 import { findCategory, findRoom } from './rooms.js';
-import { read, save } from './state.js';
+import { inspecting, read, save } from './state.js';
 
 export function setting(name: string) {
   return name
@@ -24,7 +24,7 @@ export function roleFor(guild: Guild, name: string): Role | undefined {
     // Staff authority must be explicitly bound, never inferred from a display name.
     if ([...LEADERSHIP_ROLES, 'Moderator', 'GTA:W Staff', 'Pulsify Employee'].includes(name)) return;
     if (role.permissions.bitfield !== 0n) return;
-    save('ROLE:' + name, role.id);
+    if (!inspecting()) save('ROLE:' + name, role.id);
   }
   return role;
 }
@@ -57,7 +57,7 @@ export function privateRoom(guild: Guild, name: string): TextChannel | undefined
   const category = findCategory(guild, name === 'employee-records' ? 'BUSINESS' : 'BACK OFFICE');
   if (!category || room?.type !== ChannelType.GuildText || room.parentId !== category.id || (id && room.id !== id)) return;
   if (!privateAccess(room, name === 'employee-records' || name === 'mail-archive' ? [] : ['Moderator'])) return;
-  if (!id) save('CHANNEL:' + name, room.id);
+  if (!id && !inspecting()) save('CHANNEL:' + name, room.id);
   return room;
 }
 

@@ -4,9 +4,13 @@ import { roleFor, privateRoom, setting } from './access.js';
 import { LEADERSHIP_ROLES } from './config.js';
 import { findRoom } from './rooms.js';
 import { businessRoleOf, listPartners } from './partners.js';
-import { read } from './state.js';
+import { inspectState, read } from './state.js';
 
 export function diagnostics(guild: Guild): string[] {
+  return inspectState(() => checkConfiguration(guild));
+}
+
+function checkConfiguration(guild: Guild): string[] {
   const issues: string[] = [];
   if (read('frontDesk:v2') === 'review') issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
   const bot = guild.members.me;
@@ -43,7 +47,7 @@ export function diagnostics(guild: Guild): string[] {
     if (!businessRoleOf(partner)) issues.push('Review PARTNER_ROLE_' + partner.room.id);
   }
   for (const name of Object.keys(feeds) as (keyof typeof feeds)[]) {
-    if (!feedRoom(guild, name)) issues.push('Enable #' + name + ' with /setup');
+    if (!feedRoom(guild, name)) issues.push('Check visibility and activation of #' + name);
     else {
       const last = read<number>('feedSuccess:' + name);
       if (!last || Date.now() - last > (name === 'on-air' ? 5 : name === 'out-now' ? 20 : 90) * 60000) issues.push('Check sync for #' + name);
@@ -54,7 +58,11 @@ export function diagnostics(guild: Guild): string[] {
 }
 
 export function statusText(guild: Guild) {
-  const issues = diagnostics(guild);
+  return inspectState(() => formatStatus(guild));
+}
+
+function formatStatus(guild: Guild) {
+  const issues = checkConfiguration(guild);
   const synced = read<number>('merch:lastSuccess');
   const lines = [
     '**Pulsify server check**',

@@ -155,15 +155,16 @@ async function ensureBusinessRole(guild: Guild, business: string): Promise<Role>
   return role;
 }
 
-export async function syncPartner(partner: Partner): Promise<Role> {
-  const role = businessRoleOf(partner);
+export function partnerAccess(partner: Partner, role: Role | undefined): boolean {
   const allowed = new Set([partner.room.guild.client.user.id, role?.id, ...leadersOf(partner.room.guild).map((r) => r.id)]);
   const rules = partner.room.permissionOverwrites.cache;
-  if (
-    !rules.get(partner.room.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel) ||
-    rules.some((o) => o.allow.has(PermissionFlagsBits.ViewChannel) && !allowed.has(o.id))
-  )
-    throw new Error('Review partner permissions');
+  return !!rules.get(partner.room.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel) &&
+    rules.every((o) => !o.allow.has(PermissionFlagsBits.ViewChannel) || allowed.has(o.id));
+}
+
+export async function syncPartner(partner: Partner): Promise<Role> {
+  const role = businessRoleOf(partner);
+  if (!partnerAccess(partner, role)) throw new Error('Review partner permissions');
   if (!role) throw new Error('Review the partner room and role IDs before granting access');
   // Individual overrides may explicitly deny access. Never turn them into role grants.
   return role;

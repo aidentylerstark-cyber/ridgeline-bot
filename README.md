@@ -12,7 +12,11 @@ Pulsify's Discord bot serves one configured guild. It runs separately from the w
 
 ## Existing Pulsify server
 
-Run `npm run setup:permissions` in a trusted environment with the guild selected to inventory roles, private destinations, legacy partner bindings and configuration problems. With a production image, use `node dist/setup/audit-permissions.js`. Output includes staff IDs. Keep it private. The former reset and owner scripts only produce this report. Assign administrator roles manually. Review who has Administrator, especially GTA:W Staff. Discord administrators bypass all room restrictions.
+The server owner and Discord administrators can run **/audit** for an ephemeral text attachment. The bot checks access again before returning the report. Keep it private. It contains administrator and staff IDs, role permissions and channel overrides. It checks the public guide pins, private reporting destinations, recognized mail and partner rooms, duplicate names and feed sync times. Public text channels with no last message ID or one older than 90 days are listed for manual review. A quiet channel can still serve a purpose.
+
+The audit reads channel metadata and the public guide pins. It skips threads, private message histories, form submissions and delivery tests. A successful sync can mean there was nothing new to post. Missing member data or saved state is marked in the report. Neither `/audit` nor `/status` saves bindings or changes Discord configuration. Both reply privately to the requester.
+
+Run `npm run setup:permissions` in a trusted environment with the guild selected to inventory roles, private destinations, legacy partner bindings and configuration problems. With a production image, use `node dist/setup/audit-permissions.js`. The CLI connects to Discord and prints the same report. Use the worker volume for saved bindings and sync times. It opens existing SQLite state read-only and never initializes missing storage. The former reset and owner scripts only produce this report. Assign administrator roles manually. Review who has Administrator, especially GTA:W Staff. Discord administrators bypass all room restrictions.
 
 After deploying, the Discord server owner can run **/setup**. Review every role ID and room in the private preview before applying it. The preview expires after five minutes. It binds the listed role IDs, restricts the existing mail archive, creates or reuses the four community rooms, pins the guide and activates the feeds. It does not grant administrator roles, delete history or provision an entire empty server. Review partial failures with **/status** and preview again. Explicit environment IDs take precedence. Verify employee records and previous mail logs separately. Older transcripts lost before this release cannot be recreated from missing channels.
 
@@ -51,6 +55,7 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 | /preview-join | Preview the welcome card |
 | /merch | Staff link or unlink artist pages |
 | /update | Verified leadership post site news |
+| /audit | Server administrators get a private access and sync report |
 | /status | Staff check permissions and sync health |
 | /setup | Server owner previews and applies community setup |
 

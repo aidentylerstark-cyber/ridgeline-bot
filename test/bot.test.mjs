@@ -319,6 +319,7 @@ test('only authorized staff decide reviews, duplicate submissions and repeat dec
 
 test('welcome deduplication distinguishes a rejoin, renders artwork and keeps public help available', async () => {
   assert.deepEqual(commandDefinitions.map((c) => c.name).sort(), [
+    'audit',
     'book',
     'charts',
     'faq',
