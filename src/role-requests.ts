@@ -22,7 +22,7 @@ import {
   type StringSelectMenuInteraction,
   type TextChannel,
 } from 'discord.js';
-import { brand } from './config.js';
+import { brand, config } from './config.js';
 import { buildCard } from './cards.js';
 
 import {
@@ -269,12 +269,15 @@ export function requestStatus(userId: string) {
   const lines: string[] = [];
   for (const [key, request] of Object.entries(REQUESTABLE)) {
     const suffix = userId + ':' + key;
-    const card = read<string>('pending:' + suffix) || read<string>('latest:' + suffix);
+    const pending = read<string>('pending:' + suffix);
+    const card = pending || read<string>('latest:' + suffix);
     if (!card) continue;
     const decision = read<{ approved: boolean; at: number }>('decision:' + card);
     const status = decision
       ? (decision.approved ? 'Approved' : 'Denied') + ' · <t:' + Math.floor(decision.at / 1000) + ':d>'
-      : 'Waiting for review';
+      : pending
+        ? 'Waiting for review'
+        : 'Review card removed. Use `/verify` to apply again.';
     lines.push('**' + titleOf(request) + '** · ' + status);
   }
   return lines.length ? lines.join('\n') : 'No role requests on file. Use `/verify` to start one.';
@@ -286,6 +289,49 @@ export function pendingReviews(guild: Guild) {
   const cards = entries<string | null>('pending:').filter(([, id]) => id && !read('decision:' + id));
   const route = staffed(guild, 'Moderator') ? 'Moderators and leadership' : 'Leadership covering artist requests';
   return '**Role requests** · ' + cards.length + ' waiting in <#' + room.id + '>\n' + route;
+}
+
+// Called under the same per-application lock as submissions and decisions.
+// A late deletion must never clear a newer request or undo a recorded decision.
+function closeMissingReview(suffix: string, cardId: string) {
+  const key = 'pending:' + suffix;
+  if (read(key) !== cardId) return;
+  save('latest:' + suffix, cardId);
+  save(key, null);
+}
+
+async function verifyReview(room: TextChannel, suffix: string, cardId: string) {
+  if (read('pending:' + suffix) !== cardId) return;
+  if (!read('decision:' + cardId)) {
+    try {
+      await room.messages.fetch({ message: cardId, force: true, cache: false });
+      return;
+    } catch (error) {
+      // Unknown Message is definitive. Network failures and missing access are not.
+      if ((error as { code?: number })?.code !== 10008) throw error;
+    }
+  }
+  closeMissingReview(suffix, cardId);
+}
+
+export async function reconcileReviews(guild: Guild, deletion?: { channelId: string; ids: ReadonlySet<string> }) {
+  if (guild.id !== config.guildId) return;
+  const room = privateRoom(guild, REVIEW_ROOM);
+  if (!room || (deletion && deletion.channelId !== room.id)) return;
+  let failed = 0;
+  for (const [suffix, cardId] of entries<string | null>('pending:')) {
+    if (!cardId || (deletion && !deletion.ids.has(cardId))) continue;
+    try {
+      await serial('pending:' + suffix, async () => {
+        if (deletion) closeMissingReview(suffix, cardId);
+        else await verifyReview(room, suffix, cardId);
+      });
+    } catch {
+      failed++;
+    }
+  }
+  if (failed) throw new Error('Could not verify pending reviews');
+  return true;
 }
 
 function reviewRoom(member: GuildMember): TextChannel | undefined {
@@ -342,12 +388,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
     if (!room) return void (await interaction.editReply('Role requests are not set up yet. Ask a moderator.'));
 
     const saved = read<string>(pendingKey);
-    if (saved) {
-      const existing = await room.messages.fetch({ message: saved, force: true }).catch((error: { code?: number }) => {
-        if (error.code !== 10008) throw error;
-      });
-      if (!existing || read('decision:' + saved)) save(pendingKey, null);
-    }
+    if (saved) await verifyReview(room, member.id + ':' + key, saved);
     if (!read<string>(pendingKey)) {
       const recovered = await findPending(member, key);
       if (recovered) save(pendingKey, recovered.id);
@@ -471,7 +512,8 @@ export async function handleReviewButton(interaction: ButtonInteraction): Promis
   }
   deciding.add(cardId);
   try {
-    await decide(interaction, req, reviewer, action, userId, key);
+    await interaction.deferUpdate();
+    await serial('pending:' + userId + ':' + key, () => decide(interaction, req, reviewer, action, userId, key));
   } finally {
     deciding.delete(cardId);
   }
@@ -489,20 +531,18 @@ async function decide(
   key: string,
 ): Promise<void> {
   if (!interaction.guild) return;
-  // Claim the click first. Discord accepts one acknowledgement per click, so if two copies of the bot are ever
-  // online at once, only one gets past here: no second partner room, gallery card or DM.
-  try {
-    await interaction.deferUpdate();
-  } catch {
-    return;
-  }
   const failed = (content: string) => interaction.followUp({ content, flags: MessageFlags.Ephemeral }).then(() => undefined);
 
   const current = await interaction.guild.members.fetch({ user: reviewer.id, force: true });
   if (!canDecide(current, req.approver)) return failed('Review access changed.');
   const pendingKey = 'pending:' + userId + ':' + key;
   const pending = read<string>(pendingKey);
-  if (pending && pending !== interaction.message.id) return failed('Please use the current review card.');
+  if (
+    (pending && pending !== interaction.message.id) ||
+    (!pending && read('latest:' + userId + ':' + key)) ||
+    read('decision:' + interaction.message.id)
+  )
+    return failed('Please use the current review card.');
   const approved = action === 'approve';
   const member = await interaction.guild.members.fetch(userId).catch(() => undefined);
   const json = interaction.message.components[0]?.toJSON() as unknown as Record<string, unknown> | undefined;

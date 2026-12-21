@@ -15,15 +15,24 @@ function checkConfiguration(guild: Guild): string[] {
   if (read('frontDesk:v2') === 'review')
     issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
   const bot = guild.members.me;
-  if (!bot?.permissions.has(V.ManageRoles)) issues.push('Missing Manage Roles');
-  if (!bot?.permissions.has(V.ManageChannels)) issues.push('Missing Manage Channels');
+  const needed = [
+    [V.ManageRoles, 'Manage Roles'],
+    [V.ManageChannels, 'Manage Channels'],
+    [V.ManageMessages, 'Manage Messages'],
+    [V.ManageThreads, 'Manage Threads'],
+    [V.PinMessages, 'Pin Messages'],
+    [V.ViewAuditLog, 'View Audit Log'],
+    [V.ManageGuild, 'Manage Server'],
+  ] as const;
+  // Check explicit grants even while Administrator masks missing permissions.
+  const missing = needed.filter(([bit]) => !bot?.permissions.has(bit, false)).map(([, label]) => label);
   if (bot?.permissions.has(V.Administrator)) {
-    const needed = [V.ManageRoles, V.ManageChannels, V.ManageMessages, V.ManageThreads, V.PinMessages, V.ViewAuditLog, V.ManageGuild];
-    const missing = bot.permissions.missing(needed, false);
     issues.push(
       'Bot has Administrator.' +
         (missing.length ? ' Before removing it, grant ' + missing.join(', ') + '.' : ' Review channel overrides before removal.'),
     );
+  } else if (missing.length) {
+    issues.push('Bot missing ' + missing.join(', ') + '.');
   }
   for (const name of [...LEADERSHIP_ROLES, 'Moderator', 'Pulsify Employee']) {
     if (!roleFor(guild, name)) issues.push('Verify ' + setting(name) + '_ROLE_ID');

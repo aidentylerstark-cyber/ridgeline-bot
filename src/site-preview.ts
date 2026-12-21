@@ -86,14 +86,14 @@ export async function siteCard(url: string) {
   return { embeds: [embed], components: [buttons], files: [image], allowedMentions: { parse: [] as never[], repliedUser: false } };
 }
 
-function eligible(message: Message) {
+function eligible(message: Message, suppressedByBot = false) {
   if (
     message.guildId !== config.guildId ||
     !message.guild ||
     message.author.bot ||
     message.webhookId ||
     message.system ||
-    message.flags.has(MessageFlags.SuppressEmbeds) ||
+    (message.flags.has(MessageFlags.SuppressEmbeds) && !suppressedByBot) ||
     message.attachments.size ||
     message.mentions.has(message.client.user)
   )
@@ -116,48 +116,108 @@ function eligible(message: Message) {
   return sharedPage(message.content);
 }
 
-const cooldown = new Map<string, number>();
+const cooldown = new Map<string, { id: string; until: number }>();
 const key = (id: string) => 'preview:' + id;
+type Preview = { id: string; suppressed: boolean };
 
-export async function previewShare(message: Message) {
-  const url = eligible(message);
-  if (!url || (cooldown.get(message.author.id) ?? 0) > Date.now()) return;
-  cooldown.set(message.author.id, Date.now() + 8000);
-  if (cooldown.size > 2000) cooldown.delete(cooldown.keys().next().value!);
-  const original = message.content;
-  // Let Discord finish first. Keep a full native image and never replace unrelated media.
-  await wait(3500);
-  const current = await message.fetch(true);
-  if (current.content !== original || eligible(current) !== url || current.embeds.some((e) => e.image || e.video)) return;
-  const card = await siteCard(url);
-  if (!card) return;
-  await serial(key(message.id), async () => {
-    if (read(key(message.id))) return;
-    const fresh = await message.fetch(true);
-    if (
-      fresh.content !== original ||
-      eligible(fresh) !== url ||
-      fresh.embeds.length > 1 ||
-      fresh.embeds.some((e) => e.image || e.video || !e.url || sharedPage(e.url) !== url)
-    )
-      return;
-    const posted = await fresh.reply({ ...card, flags: MessageFlags.SuppressNotifications, nonce: fresh.id, enforceNonce: true });
-    save(key(message.id), posted.id);
-    // Only hide the small duplicate after a working replacement is in the channel.
-    if (fresh.embeds.length) await fresh.suppressEmbeds(true);
-  });
+function savedPreview(sourceId: string): Preview | undefined {
+  const saved = read<string | Preview>(key(sourceId));
+  // Older releases saved only the reply ID and automatically hid duplicate thumbnails.
+  return typeof saved === 'string' ? { id: saved, suppressed: true } : saved || undefined;
 }
 
-// An author removing or changing a link should also remove the bot's copy.
-export async function removePreview(message: Message | PartialMessage) {
-  if (message.guildId !== config.guildId || message.author?.bot) return;
-  await serial(key(message.id), async () => {
-    const id = read<string>(key(message.id));
-    if (!id) return;
-    const preview = await message.channel.messages.fetch(id).catch((e: { code?: number }) => {
+async function ownReply(message: Message | PartialMessage, id: string) {
+  const reply = await message.channel.messages.fetch({ message: id, force: true }).catch((e: { code?: number }) => {
+    if (e.code !== 10008) throw e;
+  });
+  if (reply?.author.id === message.client.user.id && reply.reference?.messageId === message.id) return reply;
+}
+
+// The caller holds the lock for this source message.
+async function discard(message: Message | PartialMessage) {
+  const saved = savedPreview(message.id);
+  if (!saved) return;
+  const reply = await ownReply(message, saved.id);
+  if (reply)
+    await reply.delete().catch((e: { code?: number }) => {
       if (e.code !== 10008) throw e;
     });
-    if (preview?.author.id === message.client.user.id && preview.reference?.messageId === message.id) await preview.delete();
-    save(key(message.id), null);
-  });
+  save(key(message.id), null);
+}
+
+function canRender(message: Message, url: string, suppressed: boolean) {
+  return (
+    eligible(message, suppressed) === url &&
+    message.embeds.length <= 1 &&
+    message.embeds.every((e) => !e.image && !e.video && !!e.url && sharedPage(e.url) === url)
+  );
+}
+
+const revisions = new Map<string, symbol>();
+
+export async function previewShare(message: Message, edited = false) {
+  if (message.guildId !== config.guildId || message.author.bot || message.webhookId) return;
+  const prior = edited ? savedPreview(message.id) : undefined;
+  const url = eligible(message, prior?.suppressed);
+  if (!url) {
+    if (edited) await removePreview(message);
+    return;
+  }
+  const last = cooldown.get(message.author.id);
+  if (!prior && last && last.until > Date.now() && (!edited || last.id !== message.id)) return;
+  cooldown.set(message.author.id, { id: message.id, until: Date.now() + 8000 });
+  if (cooldown.size > 2000) cooldown.delete(cooldown.keys().next().value!);
+
+  // Discord also sends updates for thumbnail generation. Coalesce rapid edits and
+  // never let an older download replace a newer link or resurrect a deleted post.
+  const revision = Symbol();
+  const original = message.content;
+  revisions.set(message.id, revision);
+  const current = () => revisions.get(message.id) === revision;
+  try {
+    await wait(3500);
+    if (!current()) return;
+    await serial(key(message.id), async () => {
+      if (!current()) return;
+      const saved = savedPreview(message.id);
+      if (saved && !edited) return;
+      const first = await message.fetch(true);
+      if (!current() || first.content !== original) return;
+      const suppressed = saved?.suppressed ?? false;
+      if (!canRender(first, url, suppressed)) return discard(message);
+      const reply = saved && (await ownReply(first, saved.id));
+      if (!current()) return;
+      if (reply?.embeds[0]?.url === url) return;
+      const card = await siteCard(url).catch(async (error) => {
+        if (current() && saved) await discard(message);
+        throw error;
+      });
+      if (!current()) return;
+      const fresh = await message.fetch(true);
+      if (!current() || fresh.content !== original) return;
+      if (!card || !canRender(fresh, url, suppressed)) return discard(message);
+      const posted = reply
+        ? await reply.edit({ ...card, attachments: [] })
+        : await fresh.reply({
+            ...card,
+            flags: MessageFlags.SuppressNotifications,
+            nonce: edited ? fresh.id.slice(-10) + '-' + fresh.editedTimestamp : fresh.id,
+            enforceNonce: true,
+          });
+      const state = { id: posted.id, suppressed: suppressed && fresh.flags.has(MessageFlags.SuppressEmbeds) };
+      save(key(message.id), state);
+      if (current() && fresh.embeds.length && !state.suppressed) {
+        await fresh.suppressEmbeds(true);
+        save(key(message.id), { ...state, suppressed: true });
+      }
+    });
+  } finally {
+    if (current()) revisions.delete(message.id);
+  }
+}
+
+export async function removePreview(message: Message | PartialMessage) {
+  if (message.guildId !== config.guildId || message.author?.bot) return;
+  revisions.delete(message.id);
+  await serial(key(message.id), () => discard(message));
 }

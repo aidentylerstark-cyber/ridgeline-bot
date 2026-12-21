@@ -83,6 +83,20 @@ test('inspection with missing storage creates no files, even for safe unbound ro
   assert.equal(existsSync(data), false);
 });
 
+test('bot permission check detects missing grants before and after removing Administrator', async (t) => {
+  const { guild, responses } = await fixture(t);
+  const bot = responses['/guilds/' + id + '/roles'].find(r => r.id === '5');
+  bot.permissions = String(V.Administrator);
+  await guild.roles.fetch();
+  assert.match(statusText(guild), /Bot has Administrator.*Manage Roles.*Manage Server/);
+  bot.permissions = String(V.ManageRoles | V.ManageChannels);
+  await guild.roles.fetch();
+  assert.match(statusText(guild), /Bot missing Manage Messages.*Pin Messages.*Manage Server/);
+  bot.permissions = String(V.ManageRoles | V.ManageChannels | V.ManageMessages | V.ManageThreads | V.PinMessages | V.ViewAuditLog | V.ManageGuild);
+  await guild.roles.fetch();
+  assert.doesNotMatch(statusText(guild), /Bot missing|Bot has Administrator/);
+});
+
 test('the CLI ignores apply flags and does not initialize a worker or database', async (t) => {
   const { guild } = await fixture(t);
   const lines = [];

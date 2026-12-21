@@ -26,6 +26,7 @@ import {
   handleRequestSelect,
   handleRequestSubmit,
   handleReviewButton,
+  reconcileReviews,
 } from './role-requests.js';
 import { onPartnerRolesChanged } from './partners.js';
 import { UPDATE_MODAL, handleUpdateSubmit } from './updates.js';
@@ -104,7 +105,20 @@ client.once(Events.ClientReady, async (c) => {
       console.log('[Pulsify] Front desk verification', result.text);
     }
     // Keep permissions warnings private. A broken staff room should not disable public help.
+    let checkingReviews = false;
     const checkRooms = () => {
+      if (!checkingReviews) {
+        checkingReviews = true;
+        const startup = !initialized;
+        void reconcileReviews(guild)
+          .then((verified) => {
+            if (verified && startup) console.log('[Pulsify] Pending review check complete');
+          })
+          .catch(reviewError)
+          .finally(() => {
+            checkingReviews = false;
+          });
+      }
       const count = privateRoomIssues(guild).length;
       if (count) console.warn('[Pulsify] Restricted destinations needing review', count);
       else if (!initialized) console.log('[Pulsify] Restricted destinations verified');
@@ -203,13 +217,21 @@ client.on(Events.InteractionCreate, async (interaction) => {
 client.on(Events.ThreadCreate, (thread, newlyCreated) => {
   if (newlyCreated) void checkForumStarter(thread).catch(() => console.warn('[Pulsify] Could not check forum starter'));
 });
+const reviewError = () => console.warn('[Pulsify] Pending review check incomplete. Will retry.');
 const previewError = () => console.warn('[Pulsify] Could not update a site preview');
 client.on(Events.MessageDelete, (message) => {
+  if (message.guild && (!message.author || message.author.id === client.user?.id))
+    void reconcileReviews(message.guild, { channelId: message.channelId, ids: new Set([message.id]) }).catch(reviewError);
   void removePreview(message).catch(previewError);
+});
+client.on(Events.MessageBulkDelete, (messages, channel) => {
+  if (channel.guild.id !== config.guildId) return;
+  void reconcileReviews(channel.guild, { channelId: channel.id, ids: new Set(messages.keys()) }).catch(reviewError);
+  for (const message of messages.values()) void removePreview(message).catch(previewError);
 });
 client.on(Events.MessageUpdate, (before, after) => {
   if (!after.partial && before.content !== after.content && (!before.partial || after.editedTimestamp))
-    void removePreview(after).catch(previewError);
+    void previewShare(after, true).catch(previewError);
   if (!after.partial) void flagPublicPost(after, true).catch(() => console.warn('[Pulsify] Could not submit edited message for review'));
 });
 client.on(Events.MessageCreate, async (message) => {

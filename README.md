@@ -55,7 +55,7 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 
 ## Shared links and rooms
 
-A single public Pulsify link in writable public chat can get a silent full-size card. Discord gets the first chance to display a large image. The bot uses the site's own share image and links directly to the player when the page advertises one. Playback runs on Pulsify. It skips private rooms, hidden links, multiple URLs and attached media. The bot hides a duplicate thumbnail only after its reply succeeds. Changing or deleting the text removes the bot's reply.
+A single public Pulsify link in writable public chat can get a silent full-size card. Discord gets the first chance to display a large image. The bot uses the site's own share image and links directly to the player when the page advertises one. Playback runs on Pulsify. It skips private rooms, hidden links, multiple URLs and attached media. The bot hides a duplicate thumbnail only after its reply succeeds. Editing a shared link refreshes the existing bot reply. Removing the link or deleting the source message removes the bot's copy.
 
 The Gallery and Events are public forums. The Artist Lounge is a private text room for the Artist role and administrators. The lounge is excluded from onboarding. Public forum starters and replies go through the same private staff review checks as public chat. The bot never removes flagged messages or penalizes members.
 
@@ -77,6 +77,9 @@ The Gallery and Events are public forums. The Artist Lounge is a private text ro
 | /setup | Server owner previews and applies community setup |
 
 ## Operational checks
+
+- Pending applications are checked against the restricted review room at startup and every 15 minutes. Discord deletion events also clear the matching pending card immediately. Members can reapply using `/verify`. Permission failures and timeouts leave the application intact.
+- The server owner can use `/status` to see which bot permissions are missing before and after removing Administrator. Check message and attachment access in public and staff rooms, and keep the bot above ordinary assignable roles.
 
 - Verify room audience using test members in staging. Mail and record rooms must deny View Channel to everyone by default. Set explicit private room IDs where available. The bot rejects ambiguous private destinations, unexpected viewers, wrong categories and mismatched bindings. Existing staff roles need the verified IDs shown in `.env.example` or owner approval. Bind each legacy partner room to a reviewed, zero-permission business role via `PARTNER_ROLE_<room-id>`. Never reuse staff or member roles for businesses.
 - Close a test conversation with attachments. Confirm that the archive has its transcript, the original room is retained, and neither the sender nor the desk can read it after closure unless independently authorized as leadership or an administrator. No transcript is sent by DM. If the archive fails, preserve the original. Original attachments remain in Discord. Links in transcripts may expire. Plan a restricted manual retention review as server channel limits approach.

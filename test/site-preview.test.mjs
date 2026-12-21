@@ -105,10 +105,109 @@ test('a silent, full-size card links to the official player and the release page
   await Promise.all([
     previewShare(message),
     previewShare(message),
-    previewShare({ ...message, author: { id: 'other' }, fetch: async () => ({ ...message, content: 'changed' }) }),
-    previewShare({ ...message, author: { id: 'native' }, fetch: async () => ({ ...message, embeds: [{ url, image: {} }] }) }),
+    previewShare({ ...message, id: 'other-id', author: { id: 'other' }, fetch: async () => ({ ...message, content: 'changed' }) }),
+    previewShare({ ...message, id: 'native-id', author: { id: 'native' }, fetch: async () => ({ ...message, embeds: [{ url, image: {} }] }) }),
   ]);
   await removePreview(message);
   await removePreview(message);
   assert.deepEqual(order, ['post', 'hide thumbnail', 'cleanup']);
+});
+
+test('rapid link edits refresh one owned reply, even after the bot hid the original thumbnail', async () => {
+  const { save, read } = await import('../dist/state.js');
+  const owner = { id: 'bot', bot: true };
+  const actions = [];
+  const original = 'https://pulsify.world/tracks/100';
+  const source = 'edit-test';
+  const preview = {
+    id: 'previous-reply',
+    author: owner,
+    reference: { messageId: source },
+    embeds: [{ url: original }],
+    edit: async (body) => {
+      assert.deepEqual(body.attachments, []);
+      assert.equal(body.embeds[0].toJSON().url, url);
+      assert.equal(body.components[0].toJSON().components[0].url, player);
+      assert.deepEqual(body.allowedMentions, { parse: [], repliedUser: false });
+      actions.push('edited');
+      return preview;
+    },
+    delete: async () => actions.push('deleted'),
+  };
+  const message = {
+    id: source,
+    content: url,
+    author: { id: 'editor' },
+    guild: { roles: { everyone: {} } },
+    guildId: process.env.GUILD_ID,
+    client: { user: owner },
+    system: false,
+    flags: { has: (flag) => flag === MessageFlags.SuppressEmbeds },
+    attachments: new Map(),
+    mentions: { has: () => false },
+    embeds: [],
+    channel: {
+      type: 0,
+      permissionsFor: () => new PermissionsBitField(PermissionsBitField.All),
+      messages: {
+        fetch: async ({ message }) => {
+          assert.equal(message, preview.id);
+          return preview;
+        },
+      },
+    },
+    fetch: async () => message,
+    reply: async () => assert.fail('should edit the original reply'),
+  };
+  globalThis.fetch = async (input) => {
+    if (input === url) return page();
+    assert.equal(input, cardUrl);
+    return new Response(png);
+  };
+  save('preview:' + source, { id: preview.id, suppressed: true });
+  await Promise.all([
+    previewShare({ ...message, content: 'https://pulsify.world/tracks/101' }, true),
+    previewShare(message, true),
+    previewShare(
+      { ...message, id: 'manually-suppressed', author: { id: 'other-editor' }, fetch: async () => assert.fail('manually suppressed') },
+      true,
+    ),
+  ]);
+  assert.deepEqual(actions, ['edited']);
+  assert.deepEqual(read('preview:' + source), { id: preview.id, suppressed: true });
+  await previewShare({ ...message, content: 'removed link' }, true);
+  assert.deepEqual(actions, ['edited', 'deleted']);
+  assert.equal(read('preview:' + source), null);
+});
+
+test('deletion during the preview delay cancels publishing and never deletes an unrelated reply', async () => {
+  const { save } = await import('../dist/state.js');
+  const bot = { id: 'bot', bot: true };
+  const message = {
+    id: 'rapid-delete',
+    content: url,
+    author: { id: 'delete-user' },
+    guild: { roles: { everyone: {} } },
+    guildId: process.env.GUILD_ID,
+    client: { user: bot },
+    flags: { has: () => false },
+    attachments: new Map(),
+    mentions: { has: () => false },
+    embeds: [],
+    channel: {
+      type: 0,
+      permissionsFor: () => new PermissionsBitField(PermissionsBitField.All),
+      messages: {
+        fetch: async () => ({
+          id: 'incorrect-id',
+          author: bot,
+          reference: { messageId: 'another-message' },
+          delete: async () => assert.fail('wrong message'),
+        }),
+      },
+    },
+    fetch: async () => assert.fail('source was deleted'),
+  };
+  save('preview:' + message.id, 'incorrect-id');
+  await Promise.all([previewShare(message, true), removePreview(message)]);
 });

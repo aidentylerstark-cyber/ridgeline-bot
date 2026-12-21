@@ -326,6 +326,60 @@ test('only authorized staff decide reviews, duplicate submissions and repeat dec
   assert.ok(!(await checkStatus(applicant.user)).includes(staff.id));
 });
 
+test('deleted reviews leave the queue, preserve decisions and allow a fresh application', async () => {
+  const { reconcileReviews, pendingReviews, requestStatus } = await import('../dist/role-requests.js');
+  const deleted = (channelId, ...ids) => reconcileReviews(guild, {channelId,ids:new Set(ids)});
+  const oldFetch = review.messages.fetch;
+  const oldSend = review.send;
+  const applicant = member('201');
+  try {
+    save('pending:201:artist', 'removed');
+    save('pending:202:partner', 'removed-too');
+    save('pending:203:employee', 'kept');
+    await deleted('other-room', 'removed');
+    assert.match(pendingReviews(guild), /3 waiting/);
+    await deleted(review.id, 'removed', 'removed-too');
+    assert.match(pendingReviews(guild), /1 waiting/);
+    assert.match(requestStatus('201'), /removed.*verify/);
+    assert.match(requestStatus('202'), /removed/);
+    assert.match(requestStatus('203'), /Waiting for review/);
+    review.messages.fetch = async () => map();
+    review.send = async () => ({id:'replacement'});
+    await handleRequestSubmit(form(applicant, review, 'roles:modal:artist', 'https://pulsify.world/artists/aiden'));
+    await deleted(review.id, 'removed');
+    assert.equal(read('pending:201:artist'), 'replacement');
+    assert.match(requestStatus('201'), /Waiting for review/);
+    save('decision:replacement', {approved:false, at: Date.now()});
+    await deleted(review.id, 'replacement');
+    assert.match(requestStatus('201'), /Denied/);
+  } finally {
+    review.messages.fetch = oldFetch;
+    review.send = oldSend;
+    save('pending:203:employee', null);
+  }
+});
+
+test('offline review reconciliation clears only confirmed unknown messages and tolerates a partial outage', async () => {
+  const { reconcileReviews, requestStatus } = await import('../dist/role-requests.js');
+  const oldFetch = review.messages.fetch;
+  try {
+    for (const id of ['301','302','303','304']) save('pending:' + id + ':artist', id);
+    review.messages.fetch = async ({ message, force, cache }) => {
+      assert.ok(force && !cache);
+      if (message === '301') throw Object.assign(new Error('Missing access'), {code:50001});
+      if (message === '302') throw Object.assign(new Error('Unknown message'), {code:10008});
+      if (message === '303') throw new Error('Timeout');
+      return { id:message };
+    };
+    await assert.rejects(reconcileReviews(guild), /verify pending/);
+    assert.match(requestStatus('302'), /removed/);
+    for (const id of ['301','303','304']) assert.match(requestStatus(id), /Waiting for review/);
+  } finally {
+    for (const id of ['301','302','303','304']) save('pending:' + id + ':artist', null);
+    review.messages.fetch = oldFetch;
+  }
+});
+
 test('only leadership sees private open work and unstaffed desks fall back without revealing subjects', async () => {
   const c = room('waiting', 'ticket', 'M');
   c.topic = 'Subject: private · From: sample [mail:0020:business:100]';
