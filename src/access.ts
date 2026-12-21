@@ -1,6 +1,6 @@
 import { ChannelType, OverwriteType, PermissionFlagsBits as V, type Guild, type GuildMember, type Role, type TextChannel } from 'discord.js';
 import { config, LEADERSHIP_ROLES } from './config.js';
-import { findCategory, findRoom } from './rooms.js';
+import { findCategory, findRoom, slugOf } from './rooms.js';
 import { inspecting, read, save } from './state.js';
 
 export function setting(name: string) {
@@ -55,7 +55,7 @@ export function privateRoom(guild: Guild, name: string): TextChannel | undefined
   const room = findRoom(guild, name);
   const id = boundId('CHANNEL', name);
   const category = findCategory(guild, name === 'employee-records' ? 'BUSINESS' : 'BACK OFFICE');
-  if (!category || room?.type !== ChannelType.GuildText || room.parentId !== category.id || (id && room.id !== id)) return;
+  if (!category || room?.type !== ChannelType.GuildText || slugOf(room.name) !== name || room.parentId !== category.id || (id && room.id !== id)) return;
   if (!privateAccess(room, name === 'employee-records' || name === 'mail-archive' ? [] : ['Moderator'])) return;
   if (!id && !inspecting()) save('CHANNEL:' + name, room.id);
   return room;

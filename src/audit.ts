@@ -13,7 +13,7 @@ import { privateAccess, setting } from './access.js';
 import { config, LEADERSHIP_ROLES } from './config.js';
 import { diagnostics } from './diagnostics.js';
 import { feeds, feedRoom } from './feeds.js';
-import { DEPARTMENTS, MAIL_CATEGORY } from './mail.js';
+import { DEPARTMENTS, MAIL_CATEGORY, MAIL_ROOM } from './mail.js';
 import { businessRoleOf, listPartners, partnerAccess, PARTNER_CATEGORY } from './partners.js';
 import { categoryNameOf, slugOf } from './rooms.js';
 import { liveGuideStatus } from './setup/check-front-desk.js';
@@ -71,7 +71,8 @@ function channelInventory(guild: Guild, channels: Collection<string, GuildBasedC
     const topic = room.type === ChannelType.GuildText ? room.topic : undefined;
     const ticket = topic?.match(/\[(mail|closed):\d+:(\w+):(\d+)\]$/);
     const isClosed = parent === 'CLOSED MAIL' || ticket?.[1] === 'closed' || /^closed-\d+$/.test(slug);
-    const isOpen = !isClosed && (parent === MAIL_CATEGORY || !!ticket);
+    // The public compose panel shares a category with private conversation rooms.
+    const isOpen = !isClosed && (!!ticket || (parent === MAIL_CATEGORY && slug !== MAIL_ROOM));
     const partner = parent === PARTNER_CATEGORY || /\[partner:\d+\]$/.test(topic ?? '');
     const visible = room.permissionsFor(guild.roles.everyone)?.has(V.ViewChannel);
     const name = isClosed
@@ -185,7 +186,6 @@ export async function serverAudit(guild: Guild) {
       '',
       'LAST SUCCESSFUL SYNC (UTC)',
       ...sync,
-      'Merch | ' + timestamp(read<number>('merch:lastSuccess')),
       'Sync times record successful checks. Message delivery and button actions were not tested.',
       'Threads and message histories excluded. Only public guide pins were checked.',
       '',

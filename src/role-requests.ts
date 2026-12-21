@@ -36,7 +36,10 @@ import {
   showcasePartner,
   type Partner,
 } from './partners.js';
-import { artistApproved, artistSlugFrom } from './merch.js';
+
+function artistSlugFrom(text: string) {
+  return text.trim().match(/^(?:https?:\/\/)?(?:merch\.)?pulsify\.world\/artists\/([a-z0-9-]+)\/?(?:[?#]\S*)?$/i)?.[1]?.toLowerCase();
+}
 
 export const REVIEW_ROOM = 'role-requests';
 export const GENRE_SELECT = 'roles:genres';
@@ -490,13 +493,10 @@ async function decide(
       return failed(`Couldn't give **${req.role}**. Is the bot's role above it?`);
     }
   }
-  // Artists: their merch post (if they have a shop) is tagged with them right away.
+  // Keep the verified artist identity independent of any shop or inventory.
   if (approved && member && json && req.role === 'Artist') {
     const slug = artistSlugFrom(answerOnCard(json, req.question) ?? '');
-    if (slug)
-      artistApproved(interaction.guild, slug, member.id, reviewer.id).catch((err) =>
-        console.error('[Discord Bot] Merch post update failed:', err instanceof Error ? err.name : 'unknown error'),
-      );
+    if (slug) save('artist:' + slug, { id: member.id, at: Date.now(), by: reviewer.id });
   }
   // Partners: a new business gets its own private room with the CEO, COO and President plus a gallery card;
   // someone from a business that is already a partner joins its room and its card.

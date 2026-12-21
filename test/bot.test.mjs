@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { Collection, PermissionFlagsBits as V, PermissionsBitField, Events } from 'discord.js';
+import { Collection, MessageFlags, PermissionFlagsBits as V, PermissionsBitField, Events } from 'discord.js';
 import { EventEmitter } from 'node:events';
 
 const dir = mkdtempSync('.test-bot-');
@@ -24,7 +24,6 @@ const { handleReviewButton, handleRequestSubmit } = await import('../dist/role-r
 const { handleMemberJoin } = await import('../dist/welcome.js');
 const { validateBusiness, businessRoleOf } = await import('../dist/partners.js');
 const { registerLogging } = await import('../dist/logs.js');
-const { syncMerch } = await import('../dist/merch.js');
 const { commandDefinitions } = await import('../dist/commands.js');
 const { FAQ, faqReply } = await import('../dist/faq.js');
 const { ICON_PATH } = await import('../dist/assets.js');
@@ -325,7 +324,6 @@ test('welcome deduplication distinguishes a rejoin, renders artwork and keeps pu
     'faq',
     'help',
     'links',
-    'merch',
     'preview-join',
     'promote',
     'radio',
@@ -352,69 +350,14 @@ test('welcome deduplication distinguishes a rejoin, renders artwork and keeps pu
   assert.equal(count, 2);
 });
 
-test('failed image and sold-out notice are retried, confirmed deliveries stay deduplicated', async () => {
-  const forum = room('shop', 'merch-shops');
-  forum.type = 15;
-  let imgs = 0,
-    posts = 0,
-    edits = 0,
-    attempts = 0;
-  const item = {
-    id: 101,
-    slug: 'shirt',
-    name: 'Shirt',
-    kind: 'shirt',
-    price: 100,
-    stock: 4,
-    listed: true,
-    hidden: false,
-    position: 0,
-    available: true,
-    images: [],
-    createdAt: '2020-01-01',
-  };
-  const shop = { artist: { slug: 'sample', name: 'Sample' }, open: true, items: [item] };
-  globalThis.fetch = async (url) => {
-    if (url.includes('/api/cards/')) return new Response(picture, { status: ++imgs === 1 ? 503 : 200 });
-    return Response.json(shop);
-  };
-  const card = {
-    edit: async (m) => {
-      wire(m);
-      edits++;
-      return card;
-    },
-  };
-  forum.threads = {
-    fetchActive: async () => ({ threads: map() }),
-    fetchArchived: async () => ({ threads: map() }),
-    create: async (spec) => {
-      posts++;
-      wire(spec.message);
-      return {
-        id: 'post',
-        name: 'Sample',
-        createdTimestamp: Date.now(),
-        messages: { fetch: async () => map() },
-        send: async (m) => {
-          wire(m);
-          if (++attempts === 1) throw new Error('simulated failure');
-        },
-        setLocked: async () => {},
-        fetchStarterMessage: async () => card,
-      };
-    },
-  };
-  const sync = () => syncMerch(guild, 'sample');
-  await sync();
-  await sync();
-  assert.deepEqual([imgs, posts, edits], [2, 1, 1]);
-  item.stock = 0;
-  item.available = false;
-  await sync();
-  await sync();
-  await sync();
-  assert.equal(attempts, 2);
+test('merch is manual and the public storefront and mail desk remain available', async () => {
+  const { DEPARTMENTS } = await import('../dist/mail.js');
+  const { brand } = await import('../dist/config.js');
+  assert.equal(DEPARTMENTS.merch.address, 'merch@pulsify.world');
+  assert.equal(brand.links.merch, 'https://merch.pulsify.world');
+  assert.ok(!commandDefinitions.some(c => c.name === 'merch'));
+  for (const file of ['index', 'commands', 'role-requests'])
+    assert.doesNotMatch(readFileSync('dist/' + file + '.js', 'utf8'), /syncMerch|startMerchSync|onArtistRoleChanged|merch\.js/);
 });
 
 test('attachment limits are enforced even without a length header', async () => {
@@ -507,8 +450,10 @@ test('feeds skip old releases, publish one new release and one chart, and edit t
   };
   for (const key of ['out-now', 'the-pulsify-10', 'on-air']) {
     const feed = room(key, key);
-    feed.permissionsFor = () => bits(V.ViewChannel, V.AttachFiles);
+    feed.permissionsFor = () => bits(V.ViewChannel, V.ReadMessageHistory, V.AttachFiles);
     feed.send = async (m) => {
+      assert.ok(m.flags & MessageFlags.SuppressNotifications);
+      assert.deepEqual(m.allowedMentions, { parse: [] });
       const serialized = JSON.stringify(wire(m));
       if (key !== 'out-now') {
         assert.equal(m.files.length, 1);

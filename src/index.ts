@@ -2,6 +2,7 @@ import { liveGuideStatus, type GuideHealth } from './setup/check-front-desk.js';
 import { mergeFrontDesk, type GuidePhase } from './setup/front-desk.js';
 import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
+import { privateRoomIssues } from './diagnostics.js';
 import { startFeeds } from './feeds.js';
 import { flagPublicPost } from './moderation.js';
 import { claimWorker, read, save, serial } from './state.js';
@@ -26,7 +27,6 @@ import {
   handleReviewButton,
 } from './role-requests.js';
 import { onPartnerRolesChanged } from './partners.js';
-import { onArtistRoleChanged, startMerchSync } from './merch.js';
 import { UPDATE_MODAL, handleUpdateSubmit } from './updates.js';
 
 const release = claimWorker();
@@ -81,7 +81,9 @@ client.once(Events.ClientReady, async (c) => {
       let migrationFailed = false;
       if (upgrading) {
         try {
-          await mergeFrontDesk(guild, (step) => { phase = step; });
+          await mergeFrontDesk(guild, (step) => {
+            phase = step;
+          });
         } catch (error) {
           migrationFailed = true;
           console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
@@ -94,10 +96,22 @@ client.once(Events.ClientReady, async (c) => {
         return result;
       };
       const result = await checkGuide();
-      setInterval(() => { if (ready()) void checkGuide(); }, 300_000).unref();
+      setInterval(() => {
+        if (ready()) void checkGuide();
+      }, 300_000).unref();
       if (upgrading) save('frontDesk:v2', !migrationFailed && result.ok ? 'complete' : 'review');
       console.log('[Pulsify] Front desk verification', result.text);
     }
+    // Keep permissions warnings private. A broken staff room should not disable public help.
+    const checkRooms = () => {
+      const count = privateRoomIssues(guild).length;
+      if (count) console.warn('[Pulsify] Restricted destinations needing review', count);
+      else if (!initialized) console.log('[Pulsify] Restricted destinations verified');
+    };
+    checkRooms();
+    setInterval(() => {
+      if (ready()) checkRooms();
+    }, 900000).unref();
     initialized = true;
     startFeeds(guild);
     await catchUpWelcomes(guild, upgrading).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
@@ -106,7 +120,6 @@ client.once(Events.ClientReady, async (c) => {
     };
     checkpoint();
     setInterval(checkpoint, 60_000).unref();
-    await startMerchSync(c);
   } catch (err) {
     console.error('[Pulsify] Startup failed:', err instanceof Error ? err.message : 'unknown error');
     shutdown(1, 'Startup incomplete');
@@ -127,11 +140,6 @@ client.on(Events.GuildMemberUpdate, (before, after) => {
   if (!before.partial)
     serial('roles:' + after.id, () => onPartnerRolesChanged(before, after)).catch((err: unknown) =>
       console.error('[Discord Bot] Partner role sync failed:', err instanceof Error ? err.name : 'unknown error'),
-    );
-  // Merch posts are tagged only while the artist holds the Artist role.
-  if (!before.partial)
-    onArtistRoleChanged(before, after).catch((err: unknown) =>
-      console.error('[Discord Bot] Merch tag sync failed:', err instanceof Error ? err.name : 'unknown error'),
     );
 });
 
@@ -219,7 +227,9 @@ client.on(Events.MessageCreate, async (message) => {
   }
 });
 
-process.on('unhandledRejection', (err) => console.error('[Discord Bot] Unhandled rejection:', err instanceof Error ? err.name : 'unknown error'));
+process.on('unhandledRejection', (err) =>
+  console.error('[Discord Bot] Unhandled rejection:', err instanceof Error ? err.name : 'unknown error'),
+);
 
 function ready() {
   return initialized && !stopping && client.isReady() && !!client.guilds.cache.get(config.guildId)?.available;

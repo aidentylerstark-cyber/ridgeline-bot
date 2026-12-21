@@ -4,7 +4,7 @@ import { roleFor, privateRoom, setting } from './access.js';
 import { LEADERSHIP_ROLES } from './config.js';
 import { findRoom } from './rooms.js';
 import { businessRoleOf, listPartners } from './partners.js';
-import { inspectState, read } from './state.js';
+import { hasVolume, inspectState, read } from './state.js';
 
 export function diagnostics(guild: Guild): string[] {
   return inspectState(() => checkConfiguration(guild));
@@ -12,7 +12,8 @@ export function diagnostics(guild: Guild): string[] {
 
 function checkConfiguration(guild: Guild): string[] {
   const issues: string[] = [];
-  if (read('frontDesk:v2') === 'review') issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
+  if (read('frontDesk:v2') === 'review')
+    issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
   const bot = guild.members.me;
   if (!bot?.permissions.has(V.ManageRoles)) issues.push('Missing Manage Roles');
   if (!bot?.permissions.has(V.ManageChannels)) issues.push('Missing Manage Channels');
@@ -24,23 +25,9 @@ function checkConfiguration(guild: Guild): string[] {
     if (!role.managed && role.permissions.has(V.Administrator) && !LEADERSHIP_ROLES.some((n) => roleFor(guild, n)?.id === role.id))
       issues.push('Review administrator role ' + role.id);
   }
-  for (const name of [
-    'role-requests',
-    'reports',
-    'employee-records',
-    'mail-archive',
-    'message-log',
-    'member-log',
-    'mod-log',
-    'voice-log',
-    'server-log',
-  ]) {
-    const room = privateRoom(guild, name);
-    if (!room || !bot || !room.permissionsFor(bot).has([V.ViewChannel, V.SendMessages, V.AttachFiles, V.ReadMessageHistory]))
-      issues.push('#' + name + ' missing, unsafe, or inaccessible');
-  }
-  for (const name of ['site-updates', 'merch-shops', 'verified-partners', 'tuning-in', 'pulsify-mail', 'start-here']) {
-    const type = ['merch-shops', 'verified-partners'].includes(name) ? ChannelType.GuildForum : ChannelType.GuildText;
+  issues.push(...privateRoomIssues(guild));
+  for (const name of ['site-updates', 'verified-partners', 'tuning-in', 'pulsify-mail', 'start-here']) {
+    const type = name === 'verified-partners' ? ChannelType.GuildForum : ChannelType.GuildText;
     if (findRoom(guild, name)?.type !== type) issues.push('Check #' + name);
   }
   for (const partner of listPartners(guild)) {
@@ -53,8 +40,31 @@ function checkConfiguration(guild: Guild): string[] {
       if (!last || Date.now() - last > (name === 'on-air' ? 5 : name === 'out-now' ? 20 : 90) * 60000) issues.push('Check sync for #' + name);
     }
   }
-  if (process.env.RAILWAY_ENVIRONMENT_ID && !process.env.RAILWAY_VOLUME_MOUNT_PATH) issues.push('Verify persistent storage before cutover');
+  if (process.env.RAILWAY_ENVIRONMENT_ID && !hasVolume()) issues.push('Verify persistent storage before cutover');
   return issues;
+}
+
+export function privateRoomIssues(guild: Guild) {
+  return inspectState(() => {
+    const issues: string[] = [];
+    const bot = guild.members.me;
+    for (const name of [
+      'role-requests',
+      'reports',
+      'employee-records',
+      'mail-archive',
+      'message-log',
+      'member-log',
+      'mod-log',
+      'voice-log',
+      'server-log',
+    ]) {
+      const room = privateRoom(guild, name);
+      if (!room || !bot || !room.permissionsFor(bot).has([V.ViewChannel, V.SendMessages, V.AttachFiles, V.ReadMessageHistory]))
+        issues.push('#' + name + ' missing, unsafe, or inaccessible');
+    }
+    return issues;
+  });
 }
 
 export function statusText(guild: Guild) {
@@ -63,11 +73,9 @@ export function statusText(guild: Guild) {
 
 function formatStatus(guild: Guild) {
   const issues = checkConfiguration(guild);
-  const synced = read<number>('merch:lastSuccess');
   const lines = [
     '**Pulsify server check**',
     guild.memberCount + ' members · ' + guild.channels.cache.size + ' channels',
-    'Last full merch sync ' + (synced ? '<t:' + Math.floor(synced / 1000) + ':R>' : 'pending'),
     issues.length ? issues.length + ' checks need attention' : 'All configured checks passed',
     ...issues.map((s) => '• ' + s),
   ];

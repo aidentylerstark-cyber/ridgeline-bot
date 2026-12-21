@@ -40,6 +40,8 @@ async function fixture(t) {
     room('21', 'closed-0001', null, [hidden, allow('2')], 'Confidential subject [closed:0001:support:713424]'),
     room('22', 'closed-0002', null, [hidden], '[closed:0002:support:713424]'),
     room('23', 'secret-name', null, [hidden, allow('2'), allow('713424', 1)], '[mail:0003:support:713424]'),
+    { ...room('30', 'PULSIFY MAIL', null), type: 4 },
+    room('31', '📧➤pulsify-mail', '30'),
     room('24', 'test', null),
     room('25', '🧭➤test', null),
     room('26', 'on-air', null),
@@ -106,6 +108,8 @@ test('audit detects access and sync problems, keeps private content out and neve
   save('feedSuccess:on-air', 1);
   const before = readFileSync(file);
   const result = await serverAudit(guild);
+  assert.match(result.report, /1 open and 2 closed mail rooms/);
+  assert.match(result.report, /PULSIFY_MAIL_CHANNEL_ID=31/);
   assert.match(result.report, /Administrators including owner and bots: 12, 13/);
   assert.match(result.report, /Review closed mail access immediately in channel 21/);
   assert.doesNotMatch(result.report, /access immediately in channel 22|Check open mail|Confidential|713424|SECRET_NAME/);

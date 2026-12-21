@@ -19,7 +19,6 @@
     "setup:mail": "tsx src/setup/build-mail.ts",
     "setup:partners": "tsx src/setup/build-partners.ts",
     "setup:permissions": "tsx src/setup/audit-permissions.ts",
-    "setup:merch": "tsx src/setup/build-merch.ts",
     "test": "npm run build && node --test test/*.test.mjs",
     "setup:community": "tsx src/setup/build-community.ts",
     "check:front-desk": "tsx src/setup/verify-front-desk.ts",

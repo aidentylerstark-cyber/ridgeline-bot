@@ -69,7 +69,7 @@ export const FAQ: FaqEntry[] = [
     question: 'Where do I get merch?',
     answer:
       `Every artist shop is listed on **[merch.pulsify.world](${brand.links.merch})**, with each artist's own custom designs. ` +
-      'Orders are paid in $ through Fleeca. New shops and drops are posted in #merch-shops.',
+      'Orders are paid in $ through Fleeca. Check the marketplace for current stock and new drops.',
     keywords: ['merch', 'store', 'buy', 'clothes', 'shirt', 'hoodie', 'order', 'fleeca'],
   },
   {

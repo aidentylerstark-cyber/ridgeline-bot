@@ -1,5 +1,5 @@
 /**
- * THE FLOOR and the joining flow: Listener, Artist and genre roles; #the-lobby (#merch-shops is setup:merch);
+ * THE FLOOR and the joining flow: Listener, Artist and genre roles; #the-lobby (#merch-shops is managed by staff);
  * Discord's welcome screen; and onboarding ("What do you listen to?" / "What brings you here?").
  * Every role here is created below GTA:W Staff, so only leadership can hand that one out.
  * Safe to re-run — reuses roles and rooms by name and refreshes their descriptions.
@@ -78,7 +78,7 @@ await withGuild(async (guild) => {
 
   const floor = await ensureCategory(guild, FLOOR);
   const lobby = await ensureRoom(guild, floor, ROOMS.lobby);
-  // #merch-shops is the artist storefront forum, built and kept up to date by setup:merch and the bot.
+  // #merch-shops is the artist storefront forum, managed by staff.
   const merch = room(guild, 'merch-shops');
   await guild.channels.setPositions([lobby, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
 

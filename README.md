@@ -1,6 +1,8 @@
 # Pulsify Discord
 
-Pulsify's Discord bot serves one configured guild. It runs separately from the web app. The bot uses public Pulsify endpoints for music and shop data. It does not need the website's database credentials.
+Pulsify's Discord bot serves one configured guild. It runs separately from the web app. The bot uses public Pulsify endpoints for music data. It does not need the website's database credentials.
+
+Staff manage the merch forum manually. The bot keeps the storefront link and merch mail desk. Artist approval records the artist identity without updating shop posts, stock or tags.
 
 ## Before rollout
 
@@ -9,6 +11,14 @@ Pulsify's Discord bot serves one configured guild. It runs separately from the w
 3. Run `npm ci`, `npm run typecheck`, `npm test` and `npm audit`. Tests use fake users, stubbed Discord login, mock feeds and a temporary SQLite directory. Never use production credentials for tests.
 4. On Railway use the repository Dockerfile, a single always-on replica and a persistent volume at `/data`. Set `BOT_DATA_DIR` only to override the detected mount path. Without a volume, state in `.data` will be lost on redeploy. Keep the volume private and backed up. SQLite stores IDs, counters, mappings and delivery state. The lock prevents overlapping workers on the same filesystem only. Stop any other host or Replit instance using this bot identity before cutover.
 5. The configured HTTP readiness check is `/ready`. The bot responds 503 until Discord is ready, the guild is available, the roster has loaded and commands are registered. `/live` checks the process alone. Check `/status` for individual feature issues.
+
+## Persistent state and recovery
+
+Use a dedicated volume mounted at `/data` on the bot service. Keep the database service's own volume separate. Preserve any existing SQLite files before replacing a running container. Move a consistent backup while the writer is stopped. Once the mount is in place, set `BOT_REQUIRE_VOLUME=true` so the bot refuses to start on temporary storage if the volume goes missing. Look for `Storage volume initialized` on first startup and `Storage volume restored` after a restart.
+
+Keep reviewed role and destination IDs in the service variables. The bot checks private destinations on startup and every 15 minutes. Counts of failures go to the process log. Use the administrator audit for details. A passing HTTP readiness probe alone only confirms the connection and startup.
+
+On a fresh database, the radio worker looks for one matching bot card in the latest 100 messages, and the chart worker checks for an existing edition. Missing history permissions, ambiguous radio cards or an unrecognized history stop publication for review. The releases feed seeds the current catalogue silently. New music posts suppress push notifications and mentions. See `/status` for stale feeds.
 
 ## Existing Pulsify server
 
@@ -53,7 +63,6 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 | /promote | Send a campaign enquiry to the business desk |
 | /verify | Open the existing role request panel. Staff decide applications. |
 | /preview-join | Preview the welcome card |
-| /merch | Staff link or unlink artist pages |
 | /update | Verified leadership post site news |
 | /audit | Server administrators get a private access and sync report |
 | /status | Staff check permissions and sync health |
@@ -65,4 +74,4 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 - Close a test conversation with attachments. Confirm that the archive has its transcript, the original room is retained, and neither the sender nor the desk can read it after closure unless independently authorized as leadership or an administrator. No transcript is sent by DM. If the archive fails, preserve the original. Original attachments remain in Discord. Links in transcripts may expire. Plan a restricted manual retention review as server channel limits approach.
 - Test staff and nonstaff role decisions, employee updates, private moderator reports and a restart. The bot uses one active worker. Back up the volume before switching releases. For rollback, stop this worker before starting a previous version and keep sensitive workflows paused if reverting to older behavior.
 - The optional CLI builders change server settings only with an explicit guild flag, for example `npm run setup:community -- --apply=GUILD_ID` using the actual numeric ID. Run setup from the same volume if relying on saved bindings. Existing room permissions can be replaced by the relevant builder. Review them before applying. Do not rerun all setup scripts as part of deployment.
-- For a new staging server prepare FRONT DESK, THE FLOOR and BACK OFFICE first. Use the welcome, back-office, business, mail, partners, merch and community builders as needed. Discord may reject onboarding when its required default channels are unavailable. The builder preserves the current onboarding configuration on rejection. Setup can always be completed manually.
+- For a new staging server prepare FRONT DESK, THE FLOOR and BACK OFFICE first. Use the welcome, back-office, business, mail, partners and community builders as needed. Discord may reject onboarding when its required default channels are unavailable. The builder preserves the current onboarding configuration on rejection. Setup can always be completed manually.
