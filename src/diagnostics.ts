@@ -8,6 +8,7 @@ import { read } from './state.js';
 
 export function diagnostics(guild: Guild): string[] {
   const issues: string[] = [];
+  if (read('frontDesk:v1') === 'review') issues.push('Check public front desk permissions, onboarding links and bot pins. The role panel merge needs review.');
   const bot = guild.members.me;
   if (!bot?.permissions.has(V.ManageRoles)) issues.push('Missing Manage Roles');
   if (!bot?.permissions.has(V.ManageChannels)) issues.push('Missing Manage Channels');
@@ -34,7 +35,7 @@ export function diagnostics(guild: Guild): string[] {
     if (!room || !bot || !room.permissionsFor(bot).has([V.ViewChannel, V.SendMessages, V.AttachFiles, V.ReadMessageHistory]))
       issues.push('#' + name + ' missing, unsafe, or inaccessible');
   }
-  for (const name of ['site-updates', 'merch-shops', 'verified-partners', 'tuning-in', 'pulsify-mail', 'role-request']) {
+  for (const name of ['site-updates', 'merch-shops', 'verified-partners', 'tuning-in', 'pulsify-mail', 'start-here']) {
     const type = ['merch-shops', 'verified-partners'].includes(name) ? ChannelType.GuildForum : ChannelType.GuildText;
     if (findRoom(guild, name)?.type !== type) issues.push('Check #' + name);
   }

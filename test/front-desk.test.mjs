@@ -1,0 +1,180 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Collection, MessageFlags, PermissionFlagsBits as V, PermissionsBitField } from 'discord.js';
+process.env.DISCORD_TOKEN = 'offline';
+process.env.BOT_DATA_DIR = ':memory:';
+delete process.env.START_HERE_CHANNEL_ID;
+const { mergeFrontDesk, installGuide } = await import('../dist/setup/front-desk.js');
+const { guide, communityAction } = await import('../dist/community.js');
+const { GENRES } = await import('../dist/role-requests.js');
+const permissions = (...values) => new PermissionsBitField(values);
+
+function fixture() {
+  const changes = [];
+  const guild = {
+    id: 'guild',
+    client: { user: { id: 'bot' } },
+    roles: { everyone: { id: 'guild' } },
+    features: [],
+    channels: { cache: new Collection(), fetch: async () => guild.channels.cache },
+  };
+  guild.channels.cache.set('front', { type: 4, id: 'front', name: '🛎️ FRONT DESK' });
+  function room(slug, components) {
+    const message = {
+      components,
+      author: guild.client.user,
+      edit: async (p) => {
+        assert.deepEqual(p.allowedMentions, { parse: [] });
+        assert.deepEqual(p.attachments, []);
+        changes.push('edited ' + slug);
+        message.components = p.components.map((c) => c.toJSON());
+        return message;
+      },
+      pin: () => assert.fail('unexpected pin'),
+    };
+    const channel = {
+      id: slug,
+      type: 0,
+      name: '🧭➤' + slug,
+      parentId: 'front',
+      guild,
+      client: guild.client,
+      isThread: () => false,
+      send: () => assert.fail('unexpected send'),
+      delete: () => assert.fail('unexpected delete'),
+      visible: true,
+      permissionsFor: () => (channel.visible ? permissions(V.ViewChannel, V.AttachFiles, V.ReadMessageHistory) : permissions()),
+      permissionOverwrites: {
+        cache: new Collection(),
+        edit: async (role, fields) => {
+          assert.equal(role, guild.roles.everyone);
+          assert.deepEqual(fields, { ViewChannel: false });
+          changes.push('hidden ' + slug);
+          channel.visible = false;
+        },
+      },
+      edit: async ({ name }) => {
+        changes.push('renamed ' + slug);
+        channel.name = name;
+        return channel;
+      },
+      messages: { fetchPins: async () => ({ items: [{ message }] }) },
+      message,
+    };
+    guild.channels.cache.set(slug, channel);
+    return channel;
+  }
+  const start = room('start-here', [{ custom_id: 'guide:topics' }]);
+  const old = room('role-request', [{ custom_id: 'roles:genres' }, { custom_id: 'roles:request' }]);
+  const welcome = room('welcome', [{ content: 'Find your way around' }]);
+  const staff = room('role-requests', [{ custom_id: 'rolereq:existing' }]);
+  staff.parentId = 'office';
+  staff.messages.fetchPins = () => assert.fail('staff queue should never be accessed');
+  return { changes, guild, start, old, welcome };
+}
+
+test('one branded panel exposes all role choices, FAQ and business forms with private shortcuts', async () => {
+  const { guild } = fixture();
+  const panel = guide(guild, true);
+  const parts = panel.components[0].toJSON().components;
+  assert.ok(parts.length <= 10);
+  const menus = parts.flatMap((p) => p.components ?? []);
+  assert.deepEqual(
+    menus.map((m) => m.custom_id),
+    ['roles:genres', 'roles:request', 'guide:book', 'guide:promote', 'guide:topics'],
+  );
+  assert.deepEqual(
+    menus[0].options.map((o) => o.value),
+    GENRES,
+  );
+  assert.equal(menus[0].min_values, 0);
+  assert.equal(menus[0].max_values, GENRES.length);
+  assert.deepEqual(
+    menus[1].options.map((o) => o.value),
+    ['artist', 'employee', 'partner', 'partnerstaff'],
+  );
+  for (const key of ['help', 'verify']) {
+    let reply;
+    await communityAction(
+      {
+        guild,
+        reply: async (m) => {
+          reply = m;
+        },
+      },
+      key,
+    );
+    assert.ok(reply.flags & MessageFlags.Ephemeral);
+    assert.deepEqual(reply.components[0].toJSON().components, parts.slice(1));
+  }
+});
+
+test('edits the existing pin silently, moves links and retires the public duplicate only once', async () => {
+  const { guild, changes, welcome, start } = fixture();
+  guild.features = ['COMMUNITY', 'WELCOME_SCREEN_ENABLED'];
+  guild.fetchWelcomeScreen = async () => ({
+    welcomeChannels: new Collection([['role-request', { channelId: 'role-request', description: 'Genres' }]]),
+  });
+  guild.editWelcomeScreen = async ({ welcomeChannels }) => assert.equal(welcomeChannels[0].channel, start.id);
+  guild.client.rest = {
+    get: async () => ({
+      default_channel_ids: ['welcome', 'role-request', 'start-here'],
+      prompts: [{ options: [{ channel_ids: ['role-request', 'lobby'], role_ids: ['listener'] }] }],
+      enabled: true,
+      mode: 0,
+    }),
+    put: async (_, { body }) => {
+      assert.deepEqual(body.default_channel_ids, ['welcome', 'start-here']);
+      assert.deepEqual(body.prompts[0].options[0].channel_ids, ['start-here', 'lobby']);
+      assert.deepEqual(body.prompts[0].options[0].role_ids, ['listener']);
+      changes.push('links');
+    },
+  };
+  await mergeFrontDesk(guild);
+  await mergeFrontDesk(guild);
+  assert.deepEqual(changes, ['edited start-here', 'edited welcome', 'edited role-request', 'links', 'hidden role-request']);
+  assert.doesNotMatch(JSON.stringify(welcome.message.components), /role-request/);
+  assert.match(JSON.stringify(welcome.message.components), /<#start-here>/);
+  await installGuide(start);
+  assert.equal(changes.at(-1), 'edited start-here');
+});
+
+test('a single legacy panel is upgraded and renamed in place without sending or pinning', async () => {
+  const { guild, changes, old } = fixture();
+  guild.channels.cache.delete('start-here');
+  await mergeFrontDesk(guild);
+  assert.deepEqual(changes, ['edited role-request', 'renamed role-request', 'edited welcome']);
+  assert.equal(old.name, '🧭➤start-here');
+  assert.match(JSON.stringify(old.message.components), /guide:topics/);
+});
+
+test('unrelated pins, failed edits, custom access, ambiguous rooms and rejected onboarding never hide the role panel', async () => {
+  for (const setup of [
+    ({ start }) => {
+      start.message.author = { id: 'someone' };
+    },
+    ({ start }) => {
+      start.message.edit = async () => start.message;
+    },
+    ({ start }) => {
+      start.message.edit = async () => {
+        throw new Error('no access');
+      };
+    },
+    ({ start, guild }) => guild.channels.cache.set('duplicate', { ...start, id: 'duplicate' }),
+    ({ old }) => old.permissionOverwrites.cache.set('vip', { id: 'vip', allow: permissions(V.ViewChannel) }),
+    ({ guild }) => {
+      guild.features = ['COMMUNITY'];
+      guild.client.rest = {
+        get: async () => {
+          throw new Error('unavailable');
+        },
+      };
+    },
+  ]) {
+    const f = fixture();
+    setup(f);
+    await assert.rejects(mergeFrontDesk(f.guild));
+    assert.equal(f.old.visible, true);
+  }
+});

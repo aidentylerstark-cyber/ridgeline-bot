@@ -469,7 +469,7 @@ async function announce(post: Post, shop: Shop): Promise<void> {
 
 /** The pinned "About" post at the top of the forum. */
 export function merchIntroMessage(guild: Guild): MessageCreateOptions & { flags: MessageFlags.IsComponentsV2 } {
-  const request = findRoom(guild, 'role-request');
+  const request = findRoom(guild, 'start-here');
   const container = new ContainerBuilder()
     .setAccentColor(brand.color)
     .addSectionComponents((s) =>
@@ -480,7 +480,7 @@ export function merchIntroMessage(guild: Guild): MessageCreateOptions & { flags:
               `Artists on ${brand.name} sell their own custom merch on [merch.pulsify.world](${brand.links.merch}): hats, shirts, hoodies and limited editions, ` +
               'paid in $ through Fleeca. Every shop has a post here with what is on the shelf, kept up to date by Pulsify.\n\n' +
               "**Follow an artist's post** to hear first when they drop something new, when a sale is on its last day, and when an item sells out.\n\n" +
-              `Artists: request the Artist role in ${request ?? '#role-request'} to have your post tagged with you, then call **${brand.phone}** to get your shop set up.`,
+              `Artists: request the Artist role in ${request ?? '#start-here'} to have your post tagged with you, then call **${brand.phone}** to get your shop set up.`,
           ),
         )
         .setThumbnailAccessory((th) => th.setURL(ICON_URL).setDescription(brand.name)),

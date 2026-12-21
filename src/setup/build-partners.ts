@@ -5,7 +5,6 @@
  *    business, its logo as the tile, plus a pinned "About" post. An older text-channel gallery is retained.
  *  - Brings every partner in line: its own business role (PARTNERS role section), room access by that role,
  *    rooms A to Z, and a gallery post (without private answers).
- *  - Refreshes the pinned #role-request panel.
  * Each approved partner's private room (its role + CEO + COO + President) is opened by the bot on approval.
  * Safe to re-run.
  *
@@ -38,12 +37,11 @@ import {
   syncPartner,
   type Partner,
 } from '../partners.js';
-import { ROLE_ROOM, rolePanelMessage } from '../role-requests.js';
 import { findCategory, findRoom, roomLabel } from '../rooms.js';
 
 const GUIDELINES =
   'The businesses Pulsify works with, each verified by the CEO, COO and President: ad partners on the Pulsify stream, venues that book artists, sponsors. ' +
-  'One post per business. Read-only; want your business here? Request Verified Business Partner in role-request.';
+  'One post per business. Read-only; want your business here? Request Verified Business Partner in start-here.';
 
 /** The gallery forum: created if missing; an older text-channel gallery is renamed out of the way, moved over, then removed. */
 async function ensureGallery(guild: Guild, floor: CategoryChannel): Promise<ForumChannel> {
@@ -146,14 +144,4 @@ await withGuild(async (guild) => {
   }
   await organizePartners(guild);
   console.log(`[Pulsify] ${listPartners(guild).length} partner(s) organized`);
-
-  const room = findRoom(guild, ROLE_ROOM) as TextChannel | undefined;
-  const panel = room && (await room.messages.fetchPins()).items.find((p) => p.message.author.id === guild.client.user.id)?.message;
-  if (panel) {
-    const { components, files } = rolePanelMessage();
-    await panel.edit({ components, files, attachments: [] });
-    console.log('[Pulsify] Role panel refreshed');
-  } else {
-    console.warn('[Pulsify] No pinned role panel found; run setup:welcome');
-  }
 });

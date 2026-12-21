@@ -18,13 +18,17 @@ After deploying, the Discord server owner can run **/setup**. Review every role 
 
 | Room | Behavior |
 | --- | --- |
-| #start-here | Pinned guide with private FAQ, verification, booking and promotion controls |
+| #start-here | One pinned guide for genres, artist verification, business partnerships, employee access, bookings, promotion and FAQs |
 | #out-now | Checks every five minutes. Seeds the existing catalog silently and groups up to six new releases per post from the last 72 hours. |
 | #the-pulsify-10 | Checks for completed editions every 30 minutes. Posts the latest final chart once per edition. |
 | #on-air | Updates one Station 327 card every minute when the track or status changes. |
 | #reports | Private moderator review of suspected spam, repeated messages, mass mentions and suspicious links in public text rooms. No automatic punishment or deletion. |
 
 The alert rules are heuristics and require human review. Alerts contain a link to the original message and the reason. They do not quote the message. Edited and deleted message content logging is disabled unless specific public text room IDs are listed in `PUBLIC_LOG_CHANNEL_IDS`. Private channels and threads are excluded.
+
+### Front desk upgrade
+
+On the Pulsify server, the bot edits its existing front desk pins in place on upgrade. If only the original public role panel exists, the bot reuses its channel ID for #start-here. When both panels exist, it verifies the combined controls, updates the old pin and onboarding links, then hides the duplicate read-only room from members. It does not delete history, re-pin messages, send announcements or change the private #role-requests queue. Staff can check for incomplete changes with /status. If Discord rejects an edit, check the bot's permissions and pinned panels before restarting. The upgrade skips completed steps. Existing application reviews and their usual private decisions continue.
 
 ## Discord artwork
 

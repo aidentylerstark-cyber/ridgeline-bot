@@ -5,6 +5,7 @@ import {
   ChannelType,
   EmbedBuilder,
   Events,
+  MessageFlags,
   OverwriteType,
   PermissionsBitField,
   type Client,
@@ -21,6 +22,7 @@ import {
   type Role,
   type User,
 } from 'discord.js';
+import { slugOf } from './rooms.js';
 import { config } from './config.js';
 
 import { isDivider } from './role-sections.js';
@@ -118,12 +120,13 @@ const CHANNEL_TYPE: Partial<Record<ChannelType, string>> = {
 
 // ─── posting and audit log ───────────────────────────────────────────────────
 
-async function post(guild: Guild, room: LogRoom, embed: EmbedBuilder, files: AttachmentBuilder[] = []): Promise<void> {
+async function post(guild: Guild, room: LogRoom, embed: EmbedBuilder, files: AttachmentBuilder[] = [], silent = false): Promise<void> {
   const channel = privateRoom(guild, room);
   if (!channel?.isSendable()) return;
   try {
     // Built with EmbedBuilder for convenience, sent in Pulsify's card style.
-    await channel.send(cardMessage(cardFromEmbed(embed), files));
+    const payload = cardMessage(cardFromEmbed(embed), files);
+    await channel.send(silent ? { ...payload, flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications } : payload);
   } catch (err) {
     console.error(`[Discord Bot] Couldn't write to #${room}:`, err instanceof Error ? err.name : 'unknown error');
   }
@@ -435,10 +438,10 @@ export function registerLogging(client: Client): void {
 
   // Rooms ────────────────────────────────────────────────────────────────────
 
-  const serverPost = async (guild: Guild, title: string, color: number, fields: Field[], entry?: GuildAuditLogsEntry, footer?: string) => {
+  const serverPost = async (guild: Guild, title: string, color: number, fields: Field[], entry?: GuildAuditLogsEntry, footer?: string, silent = false) => {
     const embed = new EmbedBuilder().setColor(color).setAuthor({ name: title }).addFields(...fields.filter((f) => f.value), ...byFields(entry));
     if (footer) embed.setFooter({ text: footer });
-    await post(guild, LOG_ROOMS.server, embed);
+    await post(guild, LOG_ROOMS.server, embed, [], silent);
   };
 
   const describeChannel = (c: NonThreadGuildBasedChannel): Field[] => [
@@ -484,7 +487,8 @@ export function registerLogging(client: Client): void {
       (await recentAudit(after.guild, AuditLogEvent.ChannelUpdate, after.id)) ??
       (perms.length ? await recentAudit(after.guild, AuditLogEvent.ChannelOverwriteUpdate, after.id) : undefined) ??
       (perms.length ? await recentAudit(after.guild, AuditLogEvent.ChannelOverwriteCreate, after.id) : undefined);
-    await serverPost(after.guild, `Room changed · #${after.name}`, COLORS.edit, [{ name: 'Room', value: `${after}` }, ...changes], entry, `Room ID ${after.id}`);
+    const quiet = slugOf(before.name) === 'role-request' && slugOf(after.name) === 'start-here';
+    await serverPost(after.guild, `Room changed · #${after.name}`, COLORS.edit, [{ name: 'Room', value: `${after}` }, ...changes], entry, `Room ID ${after.id}`, quiet);
   });
 
   // Threads ──────────────────────────────────────────────────────────────────

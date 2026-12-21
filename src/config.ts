@@ -21,9 +21,10 @@ function snowflake(name: string, fallback?: string): string | undefined {
   return id;
 }
 
+export const PULSIFY_GUILD_ID = '1548799697781792900';
 export const config = {
   token: required('DISCORD_TOKEN', 'DISCORD_BOT_TOKEN'),
-  guildId: snowflake('GUILD_ID', '1548799697781792900')!,
+  guildId: snowflake('GUILD_ID', PULSIFY_GUILD_ID)!,
   welcomeChannelId: snowflake('WELCOME_CHANNEL_ID'),
   supportChannelId: snowflake('SUPPORT_CHANNEL_ID'),
   port: Number(process.env.PORT ?? 5000),

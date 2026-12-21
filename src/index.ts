@@ -1,11 +1,12 @@
+import { mergeFrontDesk } from './setup/front-desk.js';
 import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
 import { startFeeds } from './feeds.js';
 import { flagPublicPost } from './moderation.js';
-import { claimWorker, save, serial } from './state.js';
+import { claimWorker, read, save, serial } from './state.js';
 import { createServer } from 'node:http';
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Guild } from 'discord.js';
-import { config } from './config.js';
+import { config, PULSIFY_GUILD_ID } from './config.js';
 import { commandDefinitions, handleCommand } from './commands.js';
 import { catchUpWelcomes, handleMemberJoin } from './welcome.js';
 import { faqIndexReply, faqReply, matchFaq } from './faq.js';
@@ -70,9 +71,20 @@ client.once(Events.ClientReady, async (c) => {
     await loadMembers(guild);
     await guild.commands.set(commandDefinitions);
     console.log('[Pulsify] Commands registered:', commandDefinitions.length);
+    // One-time, edit-only consolidation on the existing Pulsify server. No setup or feed provisioning.
+    const upgrading = guild.id === PULSIFY_GUILD_ID && read('frontDesk:v1') !== 'complete';
+    if (upgrading) {
+      try {
+        await mergeFrontDesk(guild);
+        save('frontDesk:v1', 'complete');
+      } catch (error) {
+        save('frontDesk:v1', 'review');
+        console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
+      }
+    }
     initialized = true;
     startFeeds(guild);
-    await catchUpWelcomes(guild).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
+    await catchUpWelcomes(guild, upgrading).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
     const checkpoint = () => {
       if (ready()) save('lastOnline', Date.now());
     };

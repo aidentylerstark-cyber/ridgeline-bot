@@ -61,7 +61,7 @@ export const FAQ: FaqEntry[] = [
     question: 'How do I put my records out?',
     answer:
       'Cut your record in the studio on pulsify.world and file it as a single, EP or album. Announce a drop for a day, go live from your page, ' +
-      'post events, open a shop and take bookings.\n\nGot a page? Request the **Artist** role in #role-request with your page link, and a moderator sets you up here. One page each.',
+      'post events, open a shop and take bookings.\n\nGot a page? Request the **Artist** role in #start-here with your page link, and a moderator sets you up here. One page each.',
     keywords: ['artist', 'my music', 'my record', 'my song', 'release', 'studio', 'drop', 'single', 'album', 'ep', 'check-in', 'check in', 'artist role', 'verified', 'go live'],
   },
   {
@@ -78,7 +78,7 @@ export const FAQ: FaqEntry[] = [
     answer:
       'Yes. Every artist on Pulsify can open their own merch shop with their own designs, listed on the marketplace at ' +
       `**[merch.pulsify.world](${brand.links.merch})** and paid in $ through Fleeca.\n\n` +
-      `First request the **Artist** role in #role-request with your page link. Then write to merch@pulsify.world from #pulsify-mail, or call **${brand.phone}**, to get your shop set up.`,
+      `First request the **Artist** role in #start-here with your page link. Then write to merch@pulsify.world from #pulsify-mail, or call **${brand.phone}**, to get your shop set up.`,
     keywords: ['my own shop', 'own merch', 'custom merch', 'merch shop', 'open a shop', 'sell merch', 'my merch', 'shop for my', 'design'],
   },
   {

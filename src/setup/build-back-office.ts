@@ -37,7 +37,7 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
   {
     name: REVIEW_ROOM,
     topic:
-      "Role requests from #role-request, one card each with the member's answer. Moderators decide Artist; only the CEO, COO or President can decide " +
+      "Role requests from #start-here, one card each with the member's answer. Moderators decide Artist; only the CEO, COO or President can decide " +
       'Pulsify Employee and business partner requests. Press Approve or Deny; the member gets a DM and the role change shows in mod-log.',
     botPosts: false,
   },

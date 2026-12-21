@@ -37,10 +37,9 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
   // Only rooms that exist are listed, so the map never points at something that isn't built yet.
   const line = (name: string, text: string) => (findRoom(guild, name) ? `${room(guild, name)} · ${text}` : null);
   const rooms = [
-    line('start-here', 'open the private help menu, book an act or request promotion.'),
+    line('start-here', 'pick genres, request roles, book an artist, promote music or get help.'),
     line('site-updates', 'the latest changes on Pulsify.'),
     line('house-rules', 'the rules of the house. Read them once.'),
-    line('role-request', 'pick your genres, and request Artist, Verified Business Partner, Pulsify Employee or Partner Employee.'),
     line('the-lobby', 'the main hangout: general chat about anything, plus Los Santos talking music.'),
     line('merch-shops', "every artist's custom merch shop and their newest drops."),
     line('verified-partners', 'the businesses Pulsify works with, verified by leadership.'),
@@ -77,7 +76,7 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
       t.setContent(
         '### 🛍️ Custom artist merch\n' +
           `Every artist on Pulsify can open their own merch shop with their own designs. Every shop is listed on [merch.pulsify.world](${brand.links.merch}), ` +
-          `paid in $ through Fleeca. Artists: request the Artist role in ${room(guild, 'role-request')}, then call **${brand.phone}** to get your shop set up.`,
+          `paid in $ through Fleeca. Artists: request the Artist role in ${room(guild, 'start-here')}, then call **${brand.phone}** to get your shop set up.`,
       ),
     )
     .addTextDisplayComponents((t) =>
@@ -199,18 +198,11 @@ export async function joinCardMessage(member: GuildMember, position = member.gui
   step(
     container,
     guild,
-    `**③ Pick your sound**\nChoose your genres in ${room(guild, 'role-request')} to hear about new records in them.`,
-    'role-request',
-    'Pick genres',
+    `**③ Pick your genres and roles**\nChoose your genres in ${room(guild, 'start-here')} and request any roles you need. Artists, have your Pulsify page link ready.`,
+    'start-here',
+    'Start here',
   );
   step(container, guild, `**④ Say hello**\nThe hangout is ${room(guild, 'the-lobby')}: general chat and music talk.`, 'the-lobby', 'The lobby');
-  step(
-    container,
-    guild,
-    `**Got a page on ${brand.name}?**\nRequest the Artist role in ${room(guild, 'role-request')} with your page link. Then you can open your own custom merch shop.`,
-    'role-request',
-    'Request Artist',
-  );
 
   container
     .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small))
@@ -239,7 +231,7 @@ function welcomeChannel(guild: Guild) {
 /** Members greeted (or being greeted) since start-up, so a live join and the catch-up never both post. */
 const welcomed = new Set<string>();
 
-async function welcome(member: GuildMember, position?: number): Promise<void> {
+async function welcome(member: GuildMember, position?: number, quiet = false): Promise<void> {
   const channel = welcomeChannel(member.guild);
   if (!channel) {
     console.warn('[Discord Bot] No welcome channel found — run setup:welcome or set WELCOME_CHANNEL_ID');
@@ -250,7 +242,13 @@ async function welcome(member: GuildMember, position?: number): Promise<void> {
   if (welcomed.has(key) || (joined && read<number>(key) === joined)) return;
   welcomed.add(key);
   try {
-    await channel.send({ ...(await joinCardMessage(member, position)), nonce: (BigInt(member.id) ^ BigInt(joined)).toString(), enforceNonce: true });
+    const payload = await joinCardMessage(member, position);
+    await channel.send({
+      ...payload,
+      ...(quiet ? { flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications, allowedMentions: { parse: [] as never[] } } : {}),
+      nonce: (BigInt(member.id) ^ BigInt(joined)).toString(),
+      enforceNonce: true,
+    });
     if (joined) save(key, joined);
     console.log(`[Pulsify] Welcomed ${member.user.tag}`);
   } catch (err) {
@@ -276,7 +274,7 @@ const CATCH_UP_SCAN = 500;
  * member who joined since then without one. Only members who joined after the oldest card read are
  * considered, so people from before the bot posted cards are never greeted out of the blue.
  */
-export async function catchUpWelcomes(guild: Guild): Promise<void> {
+export async function catchUpWelcomes(guild: Guild, quiet = false): Promise<void> {
   const channel = welcomeChannel(guild);
   const me = guild.client.user;
   if (!channel || !channel.isTextBased()) return;
@@ -319,5 +317,5 @@ export async function catchUpWelcomes(guild: Guild): Promise<void> {
   console.log(
     `[Pulsify] Welcome catch-up: ${missed.length} member(s) joined while the bot was offline: ${missed.map(({ member }) => member.user.tag).join(', ')}`,
   );
-  for (const { member, position } of missed) await welcome(member, position);
+  for (const { member, position } of missed) await welcome(member, position, quiet);
 }

@@ -1,0 +1,146 @@
+import {
+  ChannelType,
+  GuildFeature,
+  MessageFlags,
+  PermissionFlagsBits as V,
+  Routes,
+  type APIGuildOnboarding,
+  type Guild,
+  type Message,
+  type MessageCreateOptions,
+  type TextChannel,
+} from 'discord.js';
+import { cardMessage } from '../cards.js';
+import { brand } from '../config.js';
+import { guide, guideTopic, helpTopics } from '../community.js';
+import { GENRE_SELECT, REQUEST_SELECT } from '../role-requests.js';
+import { findCategory, findRoom, roomLabel, slugOf } from '../rooms.js';
+import { welcomePanelMessage } from '../welcome.js';
+
+function hasControl(message: Message, id: string) {
+  return JSON.stringify(message.components).includes('"custom_id":"' + id + '"');
+}
+const roles = (m: Message) => hasControl(m, GENRE_SELECT) && hasControl(m, REQUEST_SELECT);
+const combined = (m: Message) => roles(m) && hasControl(m, helpTopics) && hasControl(m, 'guide:book') && hasControl(m, 'guide:promote');
+
+async function pinned(room: TextChannel, match: (m: Message) => boolean) {
+  const pins = await room.messages.fetchPins();
+  const matches = pins.items.map((p) => p.message).filter((m) => m.author.id === room.client.user.id && !m.webhookId && match(m));
+  if (matches.length > 1 || pins.hasMore) throw new Error('Ambiguous front desk pins');
+  return matches[0] as Message | undefined;
+}
+
+const guidePin = (room: TextChannel) => pinned(room, (m) => hasControl(m, helpTopics) || roles(m));
+const panelFor = (room: TextChannel) => guide(room.guild, room.permissionsFor(room.client.user)?.has(V.AttachFiles));
+const replace = (message: Message, panel: MessageCreateOptions) =>
+  message.edit({ components: panel.components, files: panel.files, attachments: [], allowedMentions: { parse: [] } });
+
+// Only explicit setup can create a new pin. Migration always edits the original message.
+export async function installGuide(room: TextChannel) {
+  const current = await guidePin(room);
+  const panel = panelFor(room);
+  if (current) await replace(current, panel);
+  else await (await room.send({ ...panel, flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications })).pin();
+}
+
+function frontRoom(guild: Guild, parentId: string, slug: string) {
+  const room = findRoom(guild, slug);
+  if (!room && !guild.channels.cache.some((c) => slugOf(c.name) === slug)) return;
+  if (
+    room?.type !== ChannelType.GuildText ||
+    room.parentId !== parentId ||
+    slugOf(room.name) !== slug ||
+    !room.permissionsFor(guild.roles.everyone)?.has([V.ViewChannel, V.ReadMessageHistory])
+  )
+    throw new Error('Check public front desk room ' + slug);
+  return room;
+}
+
+// Preserve existing prompts, answers, assigned roles and unrelated defaults. Only swap the retired room ID.
+async function moveLinks(guild: Guild, oldId: string, newId: string) {
+  const swap = (ids: string[]) => [...new Set(ids.map((id) => (id === oldId ? newId : id)))];
+  if (guild.features.includes(GuildFeature.WelcomeScreenEnabled)) {
+    const screen = await guild.fetchWelcomeScreen();
+    if (screen.welcomeChannels.has(oldId)) {
+      const welcomeChannels = screen.welcomeChannels
+        .filter((c) => c.channelId !== oldId || !screen.welcomeChannels.has(newId))
+        .map((c) => ({
+          channel: c.channelId === oldId ? newId : c.channelId,
+          description: c.description,
+          emoji: c.emoji?.id ?? c.emoji?.name ?? undefined,
+        }));
+      await guild.editWelcomeScreen({ welcomeChannels });
+    }
+  }
+  if (!guild.features.includes(GuildFeature.Community)) return;
+  const route = Routes.guildOnboarding(guild.id);
+  const data = (await guild.client.rest.get(route)) as APIGuildOnboarding;
+  if (!data.default_channel_ids.includes(oldId) && !data.prompts.some((p) => p.options.some((o) => o.channel_ids.includes(oldId)))) return;
+  const prompts = data.prompts.map((p) => ({
+    ...p,
+    options: p.options.map(({ emoji, ...o }) => ({
+      ...o,
+      channel_ids: swap(o.channel_ids),
+      emoji_id: emoji?.id,
+      emoji_name: emoji?.name,
+      emoji_animated: emoji?.animated,
+    })),
+  }));
+  await guild.client.rest.put(route, {
+    body: { prompts, default_channel_ids: swap(data.default_channel_ids), enabled: data.enabled, mode: data.mode },
+    reason: 'Move role choices to Start Here',
+  });
+}
+
+/** Edit only recognised bot pins. Never create a room, send, re-pin, delete history or touch the staff queue. */
+export async function mergeFrontDesk(guild: Guild) {
+  const front = findCategory(guild, 'FRONT DESK');
+  if (!front) throw new Error('Check FRONT DESK');
+  const start = frontRoom(guild, front.id, 'start-here');
+  const previous = findRoom(guild, 'role-request');
+  // On a host with fresh state, a previously archived channel may still be visible to the bot.
+  const legacy =
+    previous?.type === ChannelType.GuildText && !previous.permissionsFor(guild.roles.everyone)?.has(V.ViewChannel)
+      ? undefined
+      : frontRoom(guild, front.id, 'role-request');
+  if (!start && process.env.START_HERE_CHANNEL_ID?.trim()) throw new Error('Check configured Start Here');
+  const target = start ?? legacy;
+  if (!target) throw new Error('Missing front desk panel');
+  const current = await guidePin(target);
+  if (!current || (!start && !roles(current))) throw new Error('Missing recognised guide pin');
+  if (!combined(current)) {
+    const updated = await replace(current, panelFor(target));
+    if (!combined(updated)) throw new Error('Guide update incomplete');
+  }
+  // A server with only the original role panel keeps all old links and its channel ID.
+  if (!start) {
+    await target.edit({ name: roomLabel('start-here'), topic: guideTopic, reason: 'Combine the Pulsify front desk' });
+    await guild.channels.fetch();
+  }
+
+  const welcome = frontRoom(guild, front.id, 'welcome');
+  if (welcome) {
+    const intro = await pinned(welcome, (m) => JSON.stringify(m.components).includes('Find your way around'));
+    if (intro && !JSON.stringify(intro.components).includes('pick genres, request roles, book an artist')) {
+      await replace(intro, welcomePanelMessage(guild));
+    }
+  }
+  if (!start || !legacy) return;
+  // Archive only the read-only public panel created by the bot. Keep custom access arrangements intact.
+  const redirect = 'Choose your genres and request roles in <#' + start.id + '>.';
+  const oldPin = await pinned(legacy, (m) => roles(m) || JSON.stringify(m.components).includes(redirect));
+  if (
+    !oldPin ||
+    legacy.permissionsFor(guild.roles.everyone)?.has(V.SendMessages) ||
+    legacy.permissionOverwrites.cache.some((o) => o.id !== guild.id && o.id !== guild.client.user.id && o.allow.has(V.ViewChannel))
+  )
+    throw new Error('Review old role panel');
+  // If Discord refuses an onboarding edit, old links still lead to the working controls.
+  if (roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
+  await moveLinks(guild, legacy.id, start.id);
+  await legacy.permissionOverwrites.edit(
+    guild.roles.everyone,
+    { ViewChannel: false },
+    { reason: 'Retire duplicate role panel after verifying Start Here' },
+  );
+}

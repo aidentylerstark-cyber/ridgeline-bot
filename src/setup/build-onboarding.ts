@@ -32,7 +32,7 @@ const ARTIST_COLOR = 0x7fffb2;
 
 const FLOOR = 'THE FLOOR';
 // Rooms from earlier versions that should no longer exist.
-// #check-in was replaced by the Artist request in #role-request.
+// #check-in was replaced by the Artist request in #start-here.
 
 const ROOMS = {
   lobby: {
@@ -83,7 +83,7 @@ await withGuild(async (guild) => {
   await guild.channels.setPositions([lobby, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
 
   const welcome = room(guild, 'welcome');
-  const roleRequest = room(guild, 'role-request');
+  const startHere = room(guild, 'start-here');
   const rules = room(guild, 'house-rules');
 
   // Welcome screen: up to five rooms, descriptions are short by Discord's limit.
@@ -94,7 +94,7 @@ await withGuild(async (guild) => {
       welcome && { channel: welcome.id, description: 'Who we are and where everything is', emoji: '🎧' },
       rules && { channel: rules.id, description: 'The house rules. Read them once', emoji: '📜' },
       { channel: lobby.id, description: 'General chat and music talk', emoji: '💬' },
-      roleRequest && { channel: roleRequest.id, description: 'Pick genres, request the Artist role', emoji: '🏷️' },
+      startHere && { channel: startHere.id, description: 'Pick genres, request roles and get help', emoji: '🧭' },
       merch && { channel: merch.id, description: 'Custom artist merch shops', emoji: '🛍️' },
     ].filter((c): c is NonNullable<typeof c> => Boolean(c)),
   });
@@ -128,7 +128,7 @@ await withGuild(async (guild) => {
           description: 'Request the Artist role with your Pulsify page, then open a custom merch shop',
           emoji: '🎤',
           roles: [listener.id],
-          channels: [roleRequest?.id, merch?.id, lobby.id].filter((id): id is string => Boolean(id)),
+          channels: [startHere?.id, merch?.id, lobby.id].filter((id): id is string => Boolean(id)),
         },
         {
           title: "I'm here on business",
@@ -144,10 +144,9 @@ await withGuild(async (guild) => {
     welcome?.id,
     rules?.id,
     room(guild, 'tuning-in')?.id,
-    roleRequest?.id,
+    startHere?.id,
     lobby.id,
     merch?.id,
-    room(guild, 'start-here')?.id,
     room(guild, 'out-now')?.id,
     room(guild, 'on-air')?.id,
     room(guild, 'the-pulsify-10')?.id,

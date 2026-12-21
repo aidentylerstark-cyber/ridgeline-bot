@@ -13,7 +13,6 @@ const ROOM_EMOJI: Record<string, string> = {
   'start-here': '🧭',
   'house-rules': '📜',
   'tuning-in': '🎧',
-  'role-request': '🏷️',
   facebrowser: '📱',
   'site-updates': '🆕',
   'pulsify-mail': '📧',

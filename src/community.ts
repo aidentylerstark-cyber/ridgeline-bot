@@ -2,6 +2,7 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   MessageFlags,
   SlashCommandBuilder,
   StringSelectMenuBuilder,
@@ -10,12 +11,13 @@ import {
   type Guild,
   type StringSelectMenuInteraction,
 } from 'discord.js';
+import { BANNER_URL, bannerFile } from './assets.js';
 import { brand } from './config.js';
 import { cardMessage, linkRooms } from './cards.js';
 import { FAQ, faqReply } from './faq.js';
 import { composeModal } from './mail.js';
 import { chartCard, musicMessage, radio, releases } from './feeds.js';
-import { rolePanelMessage } from './role-requests.js';
+import { addRoleControls } from './role-requests.js';
 
 export const communityCommands = [
   new SlashCommandBuilder().setName('help').setDescription('Your private Pulsify guide and help menu'),
@@ -30,45 +32,50 @@ export const communityCommands = [
   new SlashCommandBuilder().setName('promote').setDescription('Request a placement, stream ad or campaign through Pulsify Mail'),
 ];
 export const helpTopics = 'guide:topics';
-export function guideButtons() {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    ...[
-      ['help', 'Start here'],
-      ['verify', 'Get verified'],
-      ['book', 'Bookings'],
-      ['promote', 'Promotion'],
-    ].map(([key, label]) =>
-      new ButtonBuilder()
-        .setCustomId('guide:' + key)
-        .setLabel(label)
-        .setStyle(key === 'help' ? ButtonStyle.Success : ButtonStyle.Secondary),
-    ),
-  );
-}
+export const guideTopic = 'Pick genres, request verification or employee access, book an artist, request promotion and get help.';
 
-export function guide(guild: Guild | null) {
-  const panel = cardMessage({
-    color: brand.color,
-    eyebrow: 'Pulsify · Los Santos',
-    title: 'Start here',
-    description: linkRooms(
-      [
-        '**1. Get settled**  Read #house-rules and set your character name as your server nickname.',
-        '**2. Pick your sound**  Choose genres in #role-request and say hello in #the-lobby.',
-        '**3. Listen**  Try `/radio`, `/charts` or `/releases` for music from the city.',
-        '**Artists and businesses**  Use the buttons below for verification, bookings or promotion. Staff review requests before approval.',
-        '**Need help?**  Pick a topic below or write to a desk in #pulsify-mail. Keep real personal details out of Discord.',
-      ].join('\n\n'),
-      guild,
+export function guide(guild: Guild | null, banner = false) {
+  const panel = new ContainerBuilder().setAccentColor(brand.color);
+  if (banner)
+    panel.addMediaGalleryComponents((g) => g.addItems((item) => item.setURL(BANNER_URL).setDescription('Pulsify · The Sound of Los Santos')));
+  panel.addTextDisplayComponents((t) =>
+    t.setContent(
+      linkRooms(
+        '## Welcome to Pulsify\nRead #house-rules, set your character name as your nickname and introduce yourself in #the-lobby. Try `/radio`, `/charts` or `/releases` to hear what’s new.',
+        guild,
+      ),
     ),
-  });
-  const topics = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-    new StringSelectMenuBuilder()
-      .setCustomId(helpTopics)
-      .setPlaceholder('Choose a help topic')
-      .addOptions(FAQ.slice(0, 25).map((f) => ({ label: f.question, value: f.id }))),
   );
-  return { ...panel, components: [...panel.components!, guideButtons(), topics] };
+  addRoleControls(panel)
+    .addTextDisplayComponents((t) => t.setContent('### Bookings & promotion\nSend a private enquiry to the business desk.'))
+    .addActionRowComponents((row: ActionRowBuilder<ButtonBuilder>) =>
+      row.addComponents(
+        new ButtonBuilder().setCustomId('guide:book').setLabel('Book an artist').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('guide:promote').setLabel('Request promotion').setStyle(ButtonStyle.Secondary),
+      ),
+    )
+    .addTextDisplayComponents((t) =>
+      t.setContent(
+        linkRooms(
+          '### Help & FAQs\nPick a topic for a private answer or contact the team in #pulsify-mail. Keep real personal details out of Discord.',
+          guild,
+        ),
+      ),
+    )
+    .addActionRowComponents((row: ActionRowBuilder<StringSelectMenuBuilder>) =>
+      row.addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(helpTopics)
+          .setPlaceholder('Choose a help topic')
+          .addOptions(FAQ.slice(0, 25).map((f) => ({ label: f.question, value: f.id }))),
+      ),
+    );
+  return {
+    components: [panel],
+    files: banner ? [bannerFile()] : [],
+    flags: MessageFlags.IsComponentsV2 as const,
+    allowedMentions: { parse: [] as never[] },
+  };
 }
 
 export async function helpSelection(i: StringSelectMenuInteraction) {
@@ -94,7 +101,7 @@ export async function communityAction(i: ChatInputCommandInteraction | ButtonInt
     }));
   }
   if (key === 'verify' || key === 'help') {
-    const panel = key === 'verify' ? rolePanelMessage() : guide(i.guild);
+    const panel = guide(i.guild);
     return void (await i.reply({ ...panel, flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral }));
   }
   if (!['radio', 'charts', 'releases'].includes(key))

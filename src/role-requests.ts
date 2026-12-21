@@ -12,19 +12,16 @@ import {
   LabelBuilder,
   MessageFlags,
   ModalBuilder,
-  SeparatorSpacingSize,
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
   type ButtonInteraction,
   type GuildMember,
-  type MessageCreateOptions,
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
   type TextChannel,
 } from 'discord.js';
 import { brand } from './config.js';
-import { ICON_URL, iconFile } from './assets.js';
 import { buildCard } from './cards.js';
 
 import {
@@ -41,7 +38,6 @@ import {
 } from './partners.js';
 import { artistApproved, artistSlugFrom } from './merch.js';
 
-export const ROLE_ROOM = 'role-request';
 export const REVIEW_ROOM = 'role-requests';
 export const GENRE_SELECT = 'roles:genres';
 export const REQUEST_SELECT = 'roles:request';
@@ -130,26 +126,12 @@ const REQUESTABLE: Record<string, Requestable> = {
 
 const APPROVER_LABEL: Record<Approver, string> = { moderators: 'a moderator', leadership: 'the CEO, COO or President' };
 
-/** The pinned panel in #role-request. */
-export function rolePanelMessage(): MessageCreateOptions {
-  const container = new ContainerBuilder()
-    .setAccentColor(brand.color)
-    .addSectionComponents((s) =>
-      s
-        .addTextDisplayComponents((t) =>
-          t.setContent(
-            '## Get your roles\n' +
-              'Pick the sound you are into, and ask for the roles that say who you are on Pulsify. Everything here is private: only you see your picks.',
-          ),
-        )
-        .setThumbnailAccessory((th) => th.setURL(ICON_URL).setDescription('Pulsify')),
-    )
-    .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Large))
+/** Shared by the pinned guide and its private /help and /verify versions. */
+export function addRoleControls(container: ContainerBuilder) {
+  return container
     .addTextDisplayComponents((t) =>
       t.setContent(
-        '### 🎧 Pick your sound\n' +
-          'Choose every genre you listen to and you will hear about new records, drops and talk in them. ' +
-          'Your choice replaces your current genres; choose none to clear them. These are instant.',
+        '### 🎧 Choose your genres\nSelect all your favourites at once. A new selection replaces the old one. Clear the menu to remove them all.',
       ),
     )
     .addActionRowComponents((row: ActionRowBuilder<StringSelectMenuBuilder>) =>
@@ -162,26 +144,19 @@ export function rolePanelMessage(): MessageCreateOptions {
           .addOptions(GENRES.map((g) => ({ label: g, value: g }))),
       ),
     )
-    .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Large))
     .addTextDisplayComponents((t) =>
       t.setContent(
-        '### 📝 Request a role\n' +
-          Object.values(REQUESTABLE)
-            .map((r) => `${r.emoji} **${titleOf(r)}**: ${r.blurb}. Approved by ${APPROVER_LABEL[r.approver]}.`)
-            .join('\n') +
-          '\n\nPick one, answer one question, and the staff will look at it. You will get a DM with the answer.',
+        '### ✅ Get verified or request access\nArtists, have your Pulsify page link ready. Moderators review artist requests. Leadership reviews business partnerships and employee access. Staff can see your application.',
       ),
     )
     .addActionRowComponents((row: ActionRowBuilder<StringSelectMenuBuilder>) =>
       row.addComponents(
         new StringSelectMenuBuilder()
           .setCustomId(REQUEST_SELECT)
-          .setPlaceholder('Choose a role to request')
+          .setPlaceholder('Artist, business partner or employee')
           .addOptions(Object.entries(REQUESTABLE).map(([key, r]) => ({ label: titleOf(r), value: key, description: r.blurb, emoji: r.emoji }))),
       ),
-    )
-    .addTextDisplayComponents((t) => t.setContent(`-# ${brand.footer}`));
-  return { components: [container], files: [iconFile()], flags: MessageFlags.IsComponentsV2 };
+    );
 }
 
 export async function handleGenreSelect(interaction: StringSelectMenuInteraction): Promise<void> {

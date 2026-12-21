@@ -2,7 +2,7 @@ import { roleFor } from '../access.js';
 import { ensureUpdatesRoom } from '../updates.js';
 /**
  * Build FRONT DESK: #welcome (pinned first words), #house-rules, #tuning-in (join cards),
- * #role-request (genre picks and role requests) and #facebrowser (Pulsify's Facebrowser posts).
+ * #start-here (genres, requests and help) and #facebrowser (Pulsify's Facebrowser posts).
  * Safe to re-run — reuses existing channels by name and replaces the bot's old panel posts.
  *
  *   npm run setup:welcome
@@ -11,7 +11,8 @@ import { GuildSystemChannelFlags, MessageType, PermissionFlagsBits, type Guild, 
 import { withGuild } from './connect.js';
 import { ensureCategory, ensureRoom } from './channels.js';
 import { rulesMessage, welcomePanelMessage } from '../welcome.js';
-import { ROLE_ROOM, rolePanelMessage } from '../role-requests.js';
+import { guideTopic } from '../community.js';
+import { installGuide } from './front-desk.js';
 import { ICON_PATH } from '../assets.js';
 import { brand } from '../config.js';
 
@@ -55,12 +56,7 @@ const ROOMS = {
       "no real-world personal details, every $ is in-game, and explicit work stays flagged. The moderators' word is final. " +
       `Full rules: ${brand.links.rules}`,
   },
-  roles: {
-    name: ROLE_ROOM,
-    topic:
-      'Pick your sound: choose the genres you listen to and get their roles instantly. Request a role: Artist (approved by a moderator), ' +
-      'Pulsify Employee, Verified Business Partner or Partner Employee (approved by the CEO, COO or President). Use the menus in the pinned panel; you get a DM with the answer.',
-  },
+  guide: { name: 'start-here', topic: guideTopic },
   facebrowser: {
     name: 'facebrowser',
     topic:
@@ -71,7 +67,7 @@ const ROOMS = {
     name: 'tuning-in',
     topic:
       'Every new face that walks through the door gets their Now Playing card here, with their first steps: ' +
-      'read the house rules, set your IC name, pick your sound in role-request, say hello in the lobby. Got a page on Pulsify? Request the Artist role.',
+      'read the house rules, set your IC name, pick your sound in start-here, say hello in the lobby. Got a page on Pulsify? Request the Artist role.',
   },
 };
 
@@ -90,7 +86,7 @@ await withGuild(async (guild) => {
   const welcome = await ensureRoom(guild, category, { ...ROOMS.welcome, overwrites: readOnly(guild) });
   const rules = await ensureRoom(guild, category, { ...ROOMS.rules, overwrites: readOnly(guild) });
   const arrivals = await ensureRoom(guild, category, { ...ROOMS.arrivals, overwrites: readOnly(guild) });
-  const roles = await ensureRoom(guild, category, { ...ROOMS.roles, overwrites: readOnly(guild) });
+  const start = await ensureRoom(guild, category, { ...ROOMS.guide, overwrites: readOnly(guild) });
   // Members read; leadership and GTA:W Staff (Administrator) and Pulsify Employees share the Facebrowser posts.
   const employee = roleFor(guild, 'Pulsify Employee');
   const facebrowser = await ensureRoom(guild, category, {
@@ -104,12 +100,12 @@ await withGuild(async (guild) => {
   });
   await guild.channels.setPositions([
     { channel: category.id, position: 0 },
-    ...[welcome, rules, arrivals, roles, facebrowser].map((c, i) => ({ channel: c.id, position: i })),
+    ...[welcome, rules, start, arrivals, facebrowser].map((c, i) => ({ channel: c.id, position: i })),
   ]);
 
   await panel(welcome, welcomePanelMessage(guild));
   await panel(rules, rulesMessage());
-  await panel(roles, rolePanelMessage());
+  await installGuide(start);
   await ensureUpdatesRoom(guild);
 
   // Join cards land in #tuning-in; hide Discord's built-in join message so members aren't greeted twice.
@@ -123,10 +119,10 @@ await withGuild(async (guild) => {
   });
 
   // Pinning posts a "pinned a message" notice; clear those so the rooms stay clean.
-  for (const room of [welcome, rules, roles]) {
+  for (const room of [welcome, rules, start]) {
     const recent = await room.messages.fetch({ limit: 10 });
     for (const notice of recent.filter((m) => m.type === MessageType.ChannelPinnedMessage).values()) await notice.delete().catch(() => {});
   }
 
-  console.log(`[Pulsify] Front desk built: ${[welcome, rules, arrivals, roles, facebrowser].map((c) => `#${c.name}`).join(', ')}`);
+  console.log(`[Pulsify] Front desk built: ${[welcome, rules, start, arrivals, facebrowser].map((c) => `#${c.name}`).join(', ')}`);
 });

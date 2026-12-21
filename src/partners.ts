@@ -247,7 +247,7 @@ export async function openPartnerRoom(
           `This room is visible to server administrators, ${role} and ${new Intl.ListFormat('en', { type: 'conjunction' }).format(leaders.map((r) => `<@&${r.id}>`)) || 'the CEO, COO and President'}.\n\n` +
           'Use it for anything between your business and Pulsify: ads on the Pulsify stream, front-page placements, artist bookings, merch and events. ' +
           `Your business is now on show in ${findRoom(guild, GALLERY_ROOM) ?? `#${GALLERY_ROOM}`}. ` +
-          `More of your people can request **Partner Employee** in ${findRoom(guild, 'role-request') ?? '#role-request'} to join this room.`,
+          `More of your people can request **Partner Employee** in ${findRoom(guild, 'start-here') ?? '#start-here'} to join this room.`,
         thumbnail: logo ? `attachment://${logo.name}` : ICON_URL,
         fields: [
           { name: 'Business', value: business, inline: true },
@@ -447,7 +447,7 @@ export function galleryIntroMessage(guild: Guild) {
       description:
         'Every business here has been verified by Pulsify leadership. They run ads on the Pulsify stream, book artists, sponsor nights and work with us across Los Santos. ' +
         'Support them when you are out in the city.\n\n' +
-        `Run a business and want to partner with ${brand.name}? Request **${PARTNER_ROLE}** in ${findRoom(guild, 'role-request') ?? '#role-request'}, or call **${brand.phone}**. ` +
+        `Run a business and want to partner with ${brand.name}? Request **${PARTNER_ROLE}** in ${findRoom(guild, 'start-here') ?? '#start-here'}, or call **${brand.phone}**. ` +
         'Work for a business that is already here? Request **Partner Employee** there to join it.',
       thumbnail: ICON_URL,
       footer: brand.footer,
