@@ -1,4 +1,4 @@
-import { liveGuideStatus } from './setup/check-front-desk.js';
+import { liveGuideStatus, type GuideHealth } from './setup/check-front-desk.js';
 import { mergeFrontDesk } from './setup/front-desk.js';
 import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
@@ -31,6 +31,8 @@ import { UPDATE_MODAL, handleUpdateSubmit } from './updates.js';
 
 const release = claimWorker();
 let initialized = false;
+let guideHealth: GuideHealth = 'unavailable';
+let checkedAt = 0;
 let stopping = false;
 const client = new Client({
   intents: [
@@ -84,7 +86,14 @@ client.once(Events.ClientReady, async (c) => {
           console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
         }
       }
-      const result = await liveGuideStatus(c.rest, guild.id);
+      const checkGuide = async () => {
+        const result = await liveGuideStatus(c.rest, guild.id);
+        guideHealth = result.health;
+        checkedAt = Date.now();
+        return result;
+      };
+      const result = await checkGuide();
+      setInterval(() => { if (ready()) void checkGuide(); }, 300_000).unref();
       if (upgrading) save('frontDesk:v1', !migrationFailed && result.ok ? 'complete' : 'review');
       console.log('[Pulsify] Front desk verification', result.text);
     }
@@ -215,6 +224,10 @@ function ready() {
   return initialized && !stopping && client.isReady() && !!client.guilds.cache.get(config.guildId)?.available;
 }
 const server = createServer((req, res) => {
+  if (req.url === '/ready/guide') {
+    const state = ready() && Date.now() - checkedAt < 600_000 ? guideHealth : 'unavailable';
+    return res.writeHead(state === 'ready' ? 200 : 503, { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' }).end(state);
+  }
   if (req.url === '/live') return res.writeHead(200).end('alive');
   if (req.url !== '/' && req.url !== '/ready') return res.writeHead(404).end();
   return ready() ? res.writeHead(200).end('ready') : res.writeHead(503).end('unavailable');

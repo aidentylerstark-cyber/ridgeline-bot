@@ -180,7 +180,7 @@ test('unrelated pins, failed edits, custom access, ambiguous rooms and rejected 
 });
 
 test('the live check only reads public guide pins and fails on a duplicate room or disabled control', async () => {
-  const { checkFrontDesk } = await import('../dist/setup/check-front-desk.js');
+  const { checkFrontDesk, liveGuideStatus } = await import('../dist/setup/check-front-desk.js');
   const { guild } = fixture();
   const hidden = [{ id: 'guild', deny: String(V.ViewChannel), allow: '0' }];
   const channels = [
@@ -203,11 +203,14 @@ test('the live check only reads public guide pins and fails on a duplicate room 
     },
   };
   await checkFrontDesk(rest, guild.id);
+  assert.equal((await liveGuideStatus(rest, guild.id)).health, 'ready');
   channels[3].permission_overwrites = [];
   await assert.rejects(checkFrontDesk(rest, guild.id), /public role/);
+  assert.equal((await liveGuideStatus(rest, guild.id)).health, 'duplicate');
   channels[3].permission_overwrites = hidden;
   message.components[0].components.find((c) => c.components?.[0]?.custom_id === 'roles:request').components[0].disabled = true;
   await assert.rejects(checkFrontDesk(rest, guild.id), /complete bot guide/);
+  assert.equal((await liveGuideStatus(rest, guild.id)).health, 'controls');
 });
 
 test('live diagnostics never display private Discord error details', async () => {

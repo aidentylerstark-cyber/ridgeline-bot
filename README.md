@@ -28,7 +28,7 @@ The alert rules are heuristics and require human review. Alerts contain a link t
 
 ### Front desk upgrade
 
-Staff can use `/status` for a private live check. Run `npm run check:front-desk` (production image `node dist/setup/verify-front-desk.js`) for a live, read-only check of the Pulsify guild. It checks the public room, its pinned controls and the default visibility of role rooms without a gateway login, reading staff messages or posting anything.
+The separate `/ready/guide` monitor reports a fixed health state for the public guide, refreshed at startup and every five minutes. HTTP requests use the cached result and cannot trigger Discord calls. Staff can use `/status` for a private live check. Run `npm run check:front-desk` (production image `node dist/setup/verify-front-desk.js`) for a live, read-only check of the Pulsify guild. It checks the public room, its pinned controls and the default visibility of role rooms without a gateway login, reading staff messages or posting anything.
 
 On the Pulsify server, the bot edits its existing front desk pins in place on upgrade. If only the original public role panel exists, the bot reuses its channel ID for #start-here. When both panels exist, it verifies the combined controls, updates the old pin and onboarding links, then hides the duplicate read-only room from members. It does not delete history, re-pin messages, send announcements or change the private #role-requests queue. Staff can check for incomplete changes with /status. If Discord rejects an edit, check the bot's permissions and pinned panels before restarting. The upgrade skips completed steps. Existing application reviews and their usual private decisions continue.
 

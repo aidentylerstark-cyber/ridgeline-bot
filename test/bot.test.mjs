@@ -440,6 +440,7 @@ test('readiness waits for Discord and startup does not provision server infrastr
     if(!server.listening)await new Promise(resolve=>server.once('listening',resolve));
     const get=async path=>(await fetch('http://127.0.0.1:'+server.address().port+path)).status;
     assert.equal(await get('/ready'),503);
+    assert.equal(await get('/ready/guide'),503);
     assert.equal(await get('/'),503);
     assert.equal(await get('/live'),200);
     process.exit(0);
