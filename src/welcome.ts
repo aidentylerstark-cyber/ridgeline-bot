@@ -42,6 +42,7 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
     line('house-rules', 'the rules of the house. Read them once.'),
     line('the-lobby', 'the main hangout: general chat about anything, plus Los Santos talking music.'),
     line('the-gallery', 'share artist photos, backstage shots and highlights from shows.'),
+    line('events', 'find live shows, listening parties, open mics and booking calls.'),
     line('merch-shops', 'artist shops curated by the team.'),
     line('verified-partners', 'the businesses Pulsify works with, verified by leadership.'),
     line('pulsify-mail', 'write to a Pulsify desk: support, artists, merch, business or management.'),
@@ -49,7 +50,6 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
     line('out-now', 'new singles, EPs and albums.'),
     line('the-pulsify-10', "the week's ten, every Monday."),
     line('on-air', 'who is live on Pulsify right now.'),
-    line('gigs', 'who is playing where, one thread per night.'),
     line('tuning-in', 'every new face gets their Now Playing card here.'),
   ].filter(Boolean);
 

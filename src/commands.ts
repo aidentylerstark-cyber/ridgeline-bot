@@ -16,7 +16,9 @@ import { UPDATES_ROOM, handleUpdateCommand } from './updates.js';
 export const commandDefinitions = [
   ...communityCommands,
   new SlashCommandBuilder().setName('my-requests').setDescription('Privately check your latest role requests and decisions'),
-  new SlashCommandBuilder().setName('queue').setDescription('Check open mail and pending role requests privately (leadership)')
+  new SlashCommandBuilder()
+    .setName('queue')
+    .setDescription('Check open mail and pending role requests privately (leadership)')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName('setup')
@@ -61,9 +63,8 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const guild = interaction.guild;
       const member = await guild?.members.fetch({ user: interaction.user.id, force: true });
-      const content = guild && member && leader(member)
-        ? inspectState(() => pendingReviews(guild) + '\n\n' + mailQueue(guild))
-        : 'Leadership only.';
+      const content =
+        guild && member && leader(member) ? inspectState(() => pendingReviews(guild) + '\n\n' + mailQueue(guild)) : 'Leadership only.';
       await interaction.editReply({ content, allowedMentions: { parse: [] } });
       return;
     }

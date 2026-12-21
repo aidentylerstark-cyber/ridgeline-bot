@@ -53,6 +53,12 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 - Station 327 uses the current record's cover or artist photo. The weekly poster uses the number-one artist's photo. Both private lookups and public feeds keep the track details and links in Discord text. The waveforms are decorative.
 - Music images come from Pulsify's public media store. Explicit records, flagged or unclassified artwork, unsupported sources and failed downloads fall back to the Pulse logo. The bot can still post the music text without file permissions. Published charts are never automatically reposted for a design change.
 
+## Shared links and rooms
+
+A single public Pulsify link in writable public chat can get a silent full-size card. Discord gets the first chance to display a large image. The bot uses the site's own share image and links directly to the player when the page advertises one. Playback runs on Pulsify. It skips private rooms, hidden links, multiple URLs and attached media. The bot hides a duplicate thumbnail only after its reply succeeds. Changing or deleting the text removes the bot's reply.
+
+The Gallery and Events are public forums. The Artist Lounge is a private text room for the Artist role and administrators. The lounge is excluded from onboarding. Public forum starters and replies go through the same private staff review checks as public chat. The bot never removes flagged messages or penalizes members.
+
 ## Commands
 
 | Command | Purpose |

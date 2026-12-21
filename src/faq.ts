@@ -61,7 +61,7 @@ export const FAQ: FaqEntry[] = [
     question: 'How do I put my records out?',
     answer:
       'Cut your record in the studio on pulsify.world and file it as a single, EP or album. Announce a drop for a day, go live from your page, ' +
-      'post events, open a shop and take bookings.\n\nGot a page? Request the **Artist** role in #start-here with your page link, and a moderator sets you up here. One page each.',
+      'post events, open a shop and take bookings.\n\nGot a page? Request the **Artist** role in #start-here with your page link, for staff review. Verified artists can collaborate in the Artist Lounge. One page each.',
     keywords: ['artist', 'my music', 'my record', 'my song', 'release', 'studio', 'drop', 'single', 'album', 'ep', 'check-in', 'check in', 'artist role', 'verified', 'go live'],
   },
   {
@@ -92,7 +92,7 @@ export const FAQ: FaqEntry[] = [
   {
     id: 'gigs',
     question: 'Where are the gigs?',
-    answer: `Every night in the city is on the calendar at **[pulsify.world/events](${brand.links.events})**: who is playing, where, and when.`,
+    answer: `Find flyers and booking calls in #events. See the calendar at **[pulsify.world/events](${brand.links.events})**: who is playing, where, and when.`,
     keywords: ['gig', 'event', 'show', 'concert', 'tonight', 'venue', 'calendar'],
   },
   {

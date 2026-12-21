@@ -17,7 +17,8 @@ export function reviewReason(author: string, text: string, now = Date.now(), edi
   if (now - state.lastAlert < 60000) return;
   let reason: string | undefined;
   if (state.times.length >= 7) reason = 'At least seven messages in twelve seconds';
-  else if (!edited && text.trim().length >= 8 && state.recent.filter((x) => x === text.trim().toLowerCase()).length >= 3) reason = 'Repeated message';
+  else if (!edited && text.trim().length >= 8 && state.recent.filter((x) => x === text.trim().toLowerCase()).length >= 3)
+    reason = 'Repeated message';
   else if ((text.match(/<@!?\d+>/g)?.length ?? 0) >= 6) reason = 'Many mentions in one message';
   for (const link of text.match(/https?:\/\/[^\s<>]+/gi) ?? []) {
     try {
@@ -49,7 +50,8 @@ export async function checkForumStarter(thread: ThreadChannel) {
     thread.parent?.type !== ChannelType.GuildForum ||
     !thread.parent.permissionsFor(thread.guild.roles.everyone)?.has('ViewChannel') ||
     starters.has(thread.id)
-  ) return;
+  )
+    return;
   const message = await thread.fetchStarterMessage();
   if (message) await flagPublicPost(message);
 }
@@ -63,7 +65,8 @@ export async function flagPublicPost(message: Message, edited = false) {
     !source ||
     (source.type !== ChannelType.GuildText && source.type !== ChannelType.GuildForum) ||
     !source.permissionsFor(guild.roles.everyone)?.has('ViewChannel')
-  ) return;
+  )
+    return;
   const dest = privateRoom(guild, 'reports');
   if (!dest || dest.id === source.id) return;
   let text = message.content;

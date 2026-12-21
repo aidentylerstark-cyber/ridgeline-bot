@@ -22,6 +22,8 @@ const ROOM_EMOJI: Record<string, string> = {
   'the-pulsify-10': '🏆',
   'the-lobby': '💬',
   'the-gallery': '📸',
+  'artist-lounge': '🎤',
+  events: '📅',
   'merch-shops': '🛍️',
   'verified-partners': '🤝',
   // BUSINESS

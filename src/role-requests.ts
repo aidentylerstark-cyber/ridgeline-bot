@@ -39,7 +39,10 @@ import {
 } from './partners.js';
 
 function artistSlugFrom(text: string) {
-  return text.trim().match(/^(?:https?:\/\/)?(?:merch\.)?pulsify\.world\/artists\/([a-z0-9-]+)\/?(?:[?#]\S*)?$/i)?.[1]?.toLowerCase();
+  return text
+    .trim()
+    .match(/^(?:https?:\/\/)?(?:merch\.)?pulsify\.world\/artists\/([a-z0-9-]+)\/?(?:[?#]\S*)?$/i)?.[1]
+    ?.toLowerCase();
 }
 
 export const REVIEW_ROOM = 'role-requests';
@@ -269,7 +272,9 @@ export function requestStatus(userId: string) {
     const card = read<string>('pending:' + suffix) || read<string>('latest:' + suffix);
     if (!card) continue;
     const decision = read<{ approved: boolean; at: number }>('decision:' + card);
-    const status = decision ? (decision.approved ? 'Approved' : 'Denied') + ' · <t:' + Math.floor(decision.at / 1000) + ':d>' : 'Waiting for review';
+    const status = decision
+      ? (decision.approved ? 'Approved' : 'Denied') + ' · <t:' + Math.floor(decision.at / 1000) + ':d>'
+      : 'Waiting for review';
     lines.push('**' + titleOf(request) + '** · ' + status);
   }
   return lines.length ? lines.join('\n') : 'No role requests on file. Use `/verify` to start one.';
@@ -416,7 +421,9 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
         allowedMentions: { parse: [] },
       });
       save(pendingKey, posted.id);
-      await interaction.editReply(`Your **${titleOf(req)}** request is with ${APPROVER_LABEL[approver]}. Check the result privately with \`/my-requests\`.`);
+      await interaction.editReply(
+        `Your **${titleOf(req)}** request is with ${APPROVER_LABEL[approver]}. Check the result privately with \`/my-requests\`.`,
+      );
     } catch (err) {
       console.error('[Discord Bot] Role request failed:', err instanceof Error ? err.name : 'unknown error');
       await interaction.editReply("Couldn't send your request just now. Try again in a moment.");

@@ -4,6 +4,7 @@ import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
 import { privateRoomIssues } from './diagnostics.js';
 import { startFeeds } from './feeds.js';
+import { previewShare, removePreview } from './site-preview.js';
 import { checkForumStarter, flagPublicPost } from './moderation.js';
 import { claimWorker, read, save, serial } from './state.js';
 import { createServer } from 'node:http';
@@ -202,13 +203,20 @@ client.on(Events.InteractionCreate, async (interaction) => {
 client.on(Events.ThreadCreate, (thread, newlyCreated) => {
   if (newlyCreated) void checkForumStarter(thread).catch(() => console.warn('[Pulsify] Could not check forum starter'));
 });
-client.on(Events.MessageUpdate, (_before, after) => {
+const previewError = () => console.warn('[Pulsify] Could not update a site preview');
+client.on(Events.MessageDelete, (message) => {
+  void removePreview(message).catch(previewError);
+});
+client.on(Events.MessageUpdate, (before, after) => {
+  if (!after.partial && before.content !== after.content && (!before.partial || after.editedTimestamp))
+    void removePreview(after).catch(previewError);
   if (!after.partial) void flagPublicPost(after, true).catch(() => console.warn('[Pulsify] Could not submit edited message for review'));
 });
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.guildId !== config.guildId || !client.user) return;
 
   void flagPublicPost(message).catch(() => console.warn('[Pulsify] Could not submit message for review'));
+  void previewShare(message).catch(previewError);
   const mentioned = message.mentions.users.has(client.user.id);
   const inSupportChannel = config.supportChannelId === message.channelId;
   if (!mentioned && !inSupportChannel) return;

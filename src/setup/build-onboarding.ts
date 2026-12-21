@@ -79,9 +79,11 @@ await withGuild(async (guild) => {
   const floor = await ensureCategory(guild, FLOOR);
   const lobby = await ensureRoom(guild, floor, ROOMS.lobby);
   // #merch-shops is the artist storefront forum, managed by staff.
+  const events = room(guild, 'events');
+  const lounge = room(guild, 'artist-lounge');
   const gallery = room(guild, 'the-gallery');
   const merch = room(guild, 'merch-shops');
-  await guild.channels.setPositions([lobby, gallery, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
+  await guild.channels.setPositions([lobby, gallery, events, lounge, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
 
   const welcome = room(guild, 'welcome');
   const startHere = room(guild, 'start-here');
@@ -148,6 +150,7 @@ await withGuild(async (guild) => {
     startHere?.id,
     lobby.id,
     gallery?.id,
+    events?.id,
     merch?.id,
     room(guild, 'out-now')?.id,
     room(guild, 'on-air')?.id,
