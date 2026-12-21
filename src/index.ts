@@ -4,7 +4,7 @@ import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
 import { privateRoomIssues } from './diagnostics.js';
 import { startFeeds } from './feeds.js';
-import { flagPublicPost } from './moderation.js';
+import { checkForumStarter, flagPublicPost } from './moderation.js';
 import { claimWorker, read, save, serial } from './state.js';
 import { createServer } from 'node:http';
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Guild } from 'discord.js';
@@ -114,7 +114,7 @@ client.once(Events.ClientReady, async (c) => {
     }, 900000).unref();
     initialized = true;
     startFeeds(guild);
-    await catchUpWelcomes(guild, upgrading).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
+    await catchUpWelcomes(guild, true).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
     const checkpoint = () => {
       if (ready()) save('lastOnline', Date.now());
     };
@@ -199,6 +199,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
+client.on(Events.ThreadCreate, (thread, newlyCreated) => {
+  if (newlyCreated) void checkForumStarter(thread).catch(() => console.warn('[Pulsify] Could not check forum starter'));
+});
 client.on(Events.MessageUpdate, (_before, after) => {
   if (!after.partial) void flagPublicPost(after, true).catch(() => console.warn('[Pulsify] Could not submit edited message for review'));
 });

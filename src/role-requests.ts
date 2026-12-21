@@ -1,5 +1,5 @@
-import { assignable, holds, leader, moderator, privateRoom } from './access.js';
-import { read, save, serial } from './state.js';
+import { assignable, holds, leader, moderator, privateRoom, staffed } from './access.js';
+import { entries, read, save, serial } from './state.js';
 import { download } from './download.js';
 import {
   ActionRowBuilder,
@@ -16,6 +16,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
   type ButtonInteraction,
+  type Guild,
   type GuildMember,
   type ModalSubmitInteraction,
   type StringSelectMenuInteraction,
@@ -149,7 +150,7 @@ export function addRoleControls(container: ContainerBuilder) {
     )
     .addTextDisplayComponents((t) =>
       t.setContent(
-        '### ✅ Get verified or request access\nArtists, have your Pulsify page link ready. Moderators review artist requests. Leadership reviews business partnerships and employee access. Staff can see your application.',
+        '### ✅ Get verified or request access\nArtists, have your Pulsify page link ready. Moderators or leadership review artists. Leadership reviews business and employee access. Staff can see your application. Check your decision privately with `/my-requests`, even with DMs off.',
       ),
     )
     .addActionRowComponents((row: ActionRowBuilder<StringSelectMenuBuilder>) =>
@@ -261,6 +262,27 @@ export async function handleRequestSelect(interaction: StringSelectMenuInteracti
   );
 }
 
+export function requestStatus(userId: string) {
+  const lines: string[] = [];
+  for (const [key, request] of Object.entries(REQUESTABLE)) {
+    const suffix = userId + ':' + key;
+    const card = read<string>('pending:' + suffix) || read<string>('latest:' + suffix);
+    if (!card) continue;
+    const decision = read<{ approved: boolean; at: number }>('decision:' + card);
+    const status = decision ? (decision.approved ? 'Approved' : 'Denied') + ' · <t:' + Math.floor(decision.at / 1000) + ':d>' : 'Waiting for review';
+    lines.push('**' + titleOf(request) + '** · ' + status);
+  }
+  return lines.length ? lines.join('\n') : 'No role requests on file. Use `/verify` to start one.';
+}
+
+export function pendingReviews(guild: Guild) {
+  const room = privateRoom(guild, REVIEW_ROOM);
+  if (!room) return 'Role review room needs a permissions check.';
+  const cards = entries<string | null>('pending:').filter(([, id]) => id && !read('decision:' + id));
+  const route = staffed(guild, 'Moderator') ? 'Moderators and leadership' : 'Leadership covering artist requests';
+  return '**Role requests** · ' + cards.length + ' waiting in <#' + room.id + '>\n' + route;
+}
+
 function reviewRoom(member: GuildMember): TextChannel | undefined {
   return privateRoom(member.guild, REVIEW_ROOM);
 }
@@ -321,7 +343,11 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
       });
       if (!existing || read('decision:' + saved)) save(pendingKey, null);
     }
-    if (holds(member, req.role) || read<string>(pendingKey) || (await findPending(member, key)))
+    if (!read<string>(pendingKey)) {
+      const recovered = await findPending(member, key);
+      if (recovered) save(pendingKey, recovered.id);
+    }
+    if (holds(member, req.role) || read<string>(pendingKey))
       return void (await interaction.editReply('You already have this role or an open request.'));
     const answer = interaction.fields.getTextInputValue('answer').trim();
     const lead = req.lead ? interaction.fields.getTextInputValue('lead').trim() : undefined;
@@ -352,6 +378,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
           .replace(/[^a-z]/g, '') || 'png';
       logo = new AttachmentBuilder(res, { name: `${LOGO_NAME}.${ext}` });
     }
+    const approver = req.approver === 'moderators' && !staffed(member.guild, 'Moderator') ? 'leadership' : req.approver;
     const card = buildCard({
       color: PENDING_COLOR,
       eyebrow: `${req.emoji} Role request · ${titleOf(req)}`,
@@ -367,7 +394,7 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
         { name: req.question, value: answer },
         {
           name: 'Who can approve',
-          value: req.approver === 'leadership' ? 'CEO, COO or President' : 'Moderators, CEO, COO or President',
+          value: approver === 'leadership' ? 'CEO, COO or President' : 'Moderators, CEO, COO or President',
           inline: true,
         },
         {
@@ -385,11 +412,11 @@ export async function handleRequestSubmit(interaction: ModalSubmitInteraction): 
       const posted = await room.send({
         components: [card],
         files: logo ? [logo] : [],
-        flags: MessageFlags.IsComponentsV2,
+        flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications,
         allowedMentions: { parse: [] },
       });
       save(pendingKey, posted.id);
-      await interaction.editReply(`Your **${titleOf(req)}** request is with ${APPROVER_LABEL[req.approver]}. You will get a DM with the answer.`);
+      await interaction.editReply(`Your **${titleOf(req)}** request is with ${APPROVER_LABEL[approver]}. Check the result privately with \`/my-requests\`.`);
     } catch (err) {
       console.error('[Discord Bot] Role request failed:', err instanceof Error ? err.name : 'unknown error');
       await interaction.editReply("Couldn't send your request just now. Try again in a moment.");
@@ -524,6 +551,7 @@ async function decide(
     }
   }
   save('decision:' + interaction.message.id, { approved, reviewer: reviewer.id, at: Date.now() });
+  save('latest:' + userId + ':' + key, interaction.message.id);
   save(pendingKey, null);
 
   // Re-colour the card, lock its buttons and replace the waiting line with the decision.

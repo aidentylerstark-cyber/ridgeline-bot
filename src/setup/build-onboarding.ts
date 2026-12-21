@@ -79,8 +79,9 @@ await withGuild(async (guild) => {
   const floor = await ensureCategory(guild, FLOOR);
   const lobby = await ensureRoom(guild, floor, ROOMS.lobby);
   // #merch-shops is the artist storefront forum, managed by staff.
+  const gallery = room(guild, 'the-gallery');
   const merch = room(guild, 'merch-shops');
-  await guild.channels.setPositions([lobby, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
+  await guild.channels.setPositions([lobby, gallery, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
 
   const welcome = room(guild, 'welcome');
   const startHere = room(guild, 'start-here');
@@ -95,7 +96,7 @@ await withGuild(async (guild) => {
       rules && { channel: rules.id, description: 'The house rules. Read them once', emoji: '📜' },
       { channel: lobby.id, description: 'General chat and music talk', emoji: '💬' },
       startHere && { channel: startHere.id, description: 'Pick genres, request roles and get help', emoji: '🧭' },
-      merch && { channel: merch.id, description: 'Custom artist merch shops', emoji: '🛍️' },
+      gallery && { channel: gallery.id, description: 'Share artist photos and show highlights', emoji: '📸' },
     ].filter((c): c is NonNullable<typeof c> => Boolean(c)),
   });
   console.log('[Pulsify] Welcome screen on');
@@ -121,21 +122,21 @@ await withGuild(async (guild) => {
           description: 'Playlists, the Pulsify 10, what the city is putting out, and artist merch',
           emoji: '🎧',
           roles: [listener.id],
-          channels: [lobby.id, merch?.id].filter((id): id is string => Boolean(id)),
+          channels: [lobby.id, gallery?.id, merch?.id].filter((id): id is string => Boolean(id)),
         },
         {
           title: 'I put records out',
           description: 'Request the Artist role with your Pulsify page, then open a custom merch shop',
           emoji: '🎤',
           roles: [listener.id],
-          channels: [startHere?.id, merch?.id, lobby.id].filter((id): id is string => Boolean(id)),
+          channels: [startHere?.id, gallery?.id, merch?.id, lobby.id].filter((id): id is string => Boolean(id)),
         },
         {
           title: "I'm here on business",
           description: `Book an artist, a placement, a stream ad or a merch shop: call ${brand.phone}`,
           emoji: '💼',
           roles: [listener.id],
-          channels: [lobby.id, merch?.id].filter((id): id is string => Boolean(id)),
+          channels: [lobby.id, gallery?.id, merch?.id].filter((id): id is string => Boolean(id)),
         },
       ],
     },
@@ -146,6 +147,7 @@ await withGuild(async (guild) => {
     room(guild, 'tuning-in')?.id,
     startHere?.id,
     lobby.id,
+    gallery?.id,
     merch?.id,
     room(guild, 'out-now')?.id,
     room(guild, 'on-air')?.id,

@@ -62,6 +62,8 @@ On the Pulsify server, the bot edits its existing front desk pins in place on up
 | /book | Open a booking form or use an artist slug for a direct booking link |
 | /promote | Send a campaign enquiry to the business desk |
 | /verify | Open the existing role request panel. Staff decide applications. |
+| /my-requests | Check your latest role decisions privately, including when DMs are closed |
+| /queue | Leadership can see pending reviews and open mail without displaying application details or subjects |
 | /preview-join | Preview the welcome card |
 | /update | Verified leadership post site news |
 | /audit | Server administrators get a private access and sync report |

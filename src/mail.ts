@@ -1,4 +1,4 @@
-import { holds, leader, privateAccess, privateRoom, roleFor } from './access.js';
+import { holds, leader, privateAccess, privateRoom, roleFor, staffed } from './access.js';
 import { allocate, read, save, serial } from './state.js';
 import { download } from './download.js';
 import {
@@ -58,7 +58,7 @@ interface Department {
   blurb: string;
   /** Roles (besides leadership, who see everything) that read and answer this desk. */
   roles: string[];
-  /** Roles pinged when new mail arrives. */
+  /** First-line reviewers when the desk is staffed. */
   notify: string[];
 }
 
@@ -131,6 +131,30 @@ const openTickets = (guild: Guild) =>
     (c): c is TextChannel => c.type === ChannelType.GuildText && c.parentId === mailCategory(guild)?.id && Boolean(readTicket(c)),
   );
 
+function deskRoute(guild: Guild, dept: Department) {
+  const active = dept.notify.filter((name) => staffed(guild, name));
+  return active.length && dept.roles.length ? active.join(' and ') : 'Leadership';
+}
+
+export function mailQueue(guild: Guild) {
+  const tickets = openTickets(guild).sort((a, b) => readTicket(a)!.number - readTicket(b)!.number);
+  const lines = ['**Open mail** · ' + tickets.size];
+  for (const room of tickets.values()) {
+    const ticket = readTicket(room)!;
+    const dept = DEPARTMENTS[ticket.dept];
+    if (!privateAccess(room, dept.roles, ticket.openerId)) {
+      lines.push('Check permissions for mail #' + pad(ticket.number));
+    } else {
+      lines.push('<#' + room.id + '> · ' + dept.name + ' · ' + deskRoute(guild, dept));
+    }
+    if (lines.length === 21 && tickets.size > 20) {
+      lines.push('Showing the oldest 20. See PULSIFY MAIL for the rest.');
+      break;
+    }
+  }
+  return lines.join('\n');
+}
+
 async function nextNumber(guild: Guild) {
   let floor = 0;
   if (read<number>('mail:counter') === undefined) {
@@ -182,7 +206,7 @@ interface Email {
 }
 
 /** One email in a conversation: header block, body, attachments, and the Reply / Close buttons. */
-function emailMessage(email: Email, mentions: { users?: string[]; roles?: string[] } = {}): MessageCreateOptions {
+function emailMessage(email: Email, mentions: { users?: string[]; desk?: string } = {}): MessageCreateOptions {
   const container = new ContainerBuilder()
     .setAccentColor(email.outbound ? brand.color : INBOUND_COLOR)
     .addTextDisplayComponents((t) => t.setContent(`-# ${email.headline}`))
@@ -204,14 +228,14 @@ function emailMessage(email: Email, mentions: { users?: string[]; roles?: string
   for (const f of others) container.addFileComponents((file) => file.setURL(`attachment://${f.name}`));
 
   container.addActionRowComponents(actionRow());
-  const mentionLine = [...(mentions.roles ?? []).map((id) => `<@&${id}>`), ...(mentions.users ?? []).map((id) => `<@${id}>`)].join(' ');
+  const mentionLine = mentions.desk ?? mentions.users?.map((id) => `<@${id}>`).join(' ');
   return {
     components: mentionLine
       ? [new ContainerBuilder().addTextDisplayComponents((t) => t.setContent(`-# 📨 New mail for ${mentionLine}`)), container]
       : [container],
     files: email.files,
-    flags: MessageFlags.IsComponentsV2,
-    allowedMentions: { users: mentions.users ?? [], roles: mentions.roles ?? [] },
+    flags: MessageFlags.IsComponentsV2 | (mentions.desk ? MessageFlags.SuppressNotifications : 0),
+    allowedMentions: { users: mentions.users ?? [], roles: [] },
   };
 }
 
@@ -432,7 +456,7 @@ export async function openConversation(
         outbound: false,
         files,
       },
-      { roles: rolesNamed(guild, dept.notify).map((r) => r.id) },
+      { desk: deskRoute(guild, dept) },
     ),
   );
   await channel.send({
@@ -444,7 +468,8 @@ export async function openConversation(
         ),
       ),
     ],
-    flags: MessageFlags.IsComponentsV2,
+    flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications,
+    allowedMentions: { parse: [] },
   });
   console.log(`[Pulsify] Mail #${pad(ticket.number)} to ${dept.address} from ${member.user.username}`);
   return channel;
@@ -502,7 +527,7 @@ async function reply(interaction: ModalSubmitInteraction, member: GuildMember, c
           files,
           signature: fromDesk ? `— ${member.displayName}\n-# Pulsify ${dept.name} · ${dept.address} · ${brand.phone}` : undefined,
         },
-        fromDesk ? { users: [ticket.openerId] } : { roles: rolesNamed(interaction.guild!, dept.notify).map((r) => r.id) },
+        fromDesk ? { users: [ticket.openerId] } : { desk: deskRoute(interaction.guild!, dept) },
       ),
     );
     await interaction.editReply('Sent.');

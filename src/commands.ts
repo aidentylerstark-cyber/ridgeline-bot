@@ -4,7 +4,9 @@ import { liveGuideStatus } from './setup/check-front-desk.js';
 import { previewSetup } from './setup/owner.js';
 import { communityCommands, communityAction } from './community.js';
 import { statusText } from './diagnostics.js';
-import { moderator } from './access.js';
+import { pendingReviews, requestStatus } from './role-requests.js';
+import { mailQueue } from './mail.js';
+import { leader, moderator } from './access.js';
 import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder, type ChatInputCommandInteraction } from 'discord.js';
 import { joinCardMessage, linkButtons, welcomePanelMessage } from './welcome.js';
 import { FAQ, faqIndexReply, faqReply, findFaq } from './faq.js';
@@ -13,6 +15,9 @@ import { UPDATES_ROOM, handleUpdateCommand } from './updates.js';
 
 export const commandDefinitions = [
   ...communityCommands,
+  new SlashCommandBuilder().setName('my-requests').setDescription('Privately check your latest role requests and decisions'),
+  new SlashCommandBuilder().setName('queue').setDescription('Check open mail and pending role requests privately (leadership)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName('setup')
     .setDescription('Preview Pulsify community setup (server owner only)')
@@ -49,6 +54,19 @@ export const commandDefinitions = [
 export async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
   if (communityCommands.some((c) => c.name === interaction.commandName)) return communityAction(interaction, interaction.commandName);
   switch (interaction.commandName) {
+    case 'my-requests':
+      await interaction.reply({ content: requestStatus(interaction.user.id), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+      return;
+    case 'queue': {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const guild = interaction.guild;
+      const member = await guild?.members.fetch({ user: interaction.user.id, force: true });
+      const content = guild && member && leader(member)
+        ? inspectState(() => pendingReviews(guild) + '\n\n' + mailQueue(guild))
+        : 'Leadership only.';
+      await interaction.editReply({ content, allowedMentions: { parse: [] } });
+      return;
+    }
     case 'setup':
       return previewSetup(interaction);
     case 'audit':

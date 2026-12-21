@@ -36,6 +36,11 @@ export function holds(member: GuildMember, name: string) {
   const role = roleFor(member.guild, name);
   return !!role && member.roles.cache.has(role.id);
 }
+export function staffed(guild: Guild, name: string) {
+  const role = roleFor(guild, name);
+  return !!role && guild.members.cache.some((m) => !m.user.bot && m.roles.cache.has(role.id));
+}
+
 export const leader = (member: GuildMember) => member.id === member.guild.ownerId || LEADERSHIP_ROLES.some((name) => holds(member, name));
 export const moderator = (member: GuildMember) => leader(member) || holds(member, 'Moderator');
 

@@ -41,7 +41,8 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
     line('site-updates', 'the latest changes on Pulsify.'),
     line('house-rules', 'the rules of the house. Read them once.'),
     line('the-lobby', 'the main hangout: general chat about anything, plus Los Santos talking music.'),
-    line('merch-shops', "artist shops curated by the team."),
+    line('the-gallery', 'share artist photos, backstage shots and highlights from shows.'),
+    line('merch-shops', 'artist shops curated by the team.'),
     line('verified-partners', 'the businesses Pulsify works with, verified by leadership.'),
     line('pulsify-mail', 'write to a Pulsify desk: support, artists, merch, business or management.'),
     line('facebrowser', "every post from Pulsify's Facebrowser page."),
@@ -61,7 +62,7 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
           t.setContent(
             `## Welcome to ${brand.name}\n` +
               '**The records this city is actually making.**\n' +
-              `Artists put their own records out on [pulsify.world](${brand.links.website}): singles, EPs and albums, drops announced for a day, ` +
+              `Artists put their own records out on [pulsify.world](${brand.links.website}): singles, EPs, albums and ` +
               'live sets from the studio. Listeners play the catalog, build playlists, follow artists and chase The Pulsify 10, the chart written every Monday.',
           ),
         )

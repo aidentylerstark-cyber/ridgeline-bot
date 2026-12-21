@@ -24,7 +24,7 @@ const { handleReviewButton, handleRequestSubmit } = await import('../dist/role-r
 const { handleMemberJoin } = await import('../dist/welcome.js');
 const { validateBusiness, businessRoleOf } = await import('../dist/partners.js');
 const { registerLogging } = await import('../dist/logs.js');
-const { commandDefinitions } = await import('../dist/commands.js');
+const { commandDefinitions, handleCommand } = await import('../dist/commands.js');
 const { FAQ, faqReply } = await import('../dist/faq.js');
 const { ICON_PATH } = await import('../dist/assets.js');
 const { download } = await import('../dist/download.js');
@@ -289,7 +289,13 @@ test('only authorized staff decide reviews, duplicate submissions and repeat dec
     granted = 0,
     card;
   applicant.roles.add = async () => granted++;
-  applicant.send = async () => {};
+  applicant.send = sender.send;
+  const checkStatus = async (user) => {
+    let result;
+    await handleCommand({ commandName: 'my-requests', user, guild, reply: async (m) => result = m });
+    assert.equal(result.flags, MessageFlags.Ephemeral);
+    return result.content;
+  };
   review.messages.fetch = async (o) => (o.message ? card : map());
   review.send = async (m) => {
     posted++;
@@ -300,6 +306,8 @@ test('only authorized staff decide reviews, duplicate submissions and repeat dec
   const request = form(applicant, review, 'roles:modal:artist', 'https://pulsify.world/artists/demo');
   await Promise.all([handleRequestSubmit(request), handleRequestSubmit(request)]);
   assert.equal(posted, 1);
+  assert.match(await checkStatus(applicant.user), /Waiting for review/);
+  assert.match(await checkStatus(sender.user), /No role requests/);
   const click = (m) =>
     handleReviewButton({
       ...form(m, review, 'rolereq:approve:artist:107'),
@@ -314,6 +322,64 @@ test('only authorized staff decide reviews, duplicate submissions and repeat dec
   await click(staff);
   assert.equal(granted, 1);
   assert.equal(read('artist:demo').id, applicant.id);
+  assert.match(await checkStatus(applicant.user), /Artist.*Approved/);
+  assert.ok(!(await checkStatus(applicant.user)).includes(staff.id));
+});
+
+test('only leadership sees private open work and unstaffed desks fall back without revealing subjects', async () => {
+  const c = room('waiting', 'ticket', 'M');
+  c.topic = 'Subject: private · From: sample [mail:0020:business:100]';
+  const check = async (m) => {
+    let response;
+    await handleCommand({
+      commandName: 'queue', guild, user: m.user,
+      deferReply: async (opts) => assert.equal(opts.flags, MessageFlags.Ephemeral),
+      editReply: async (opts) => response = opts.content,
+    });
+    return response;
+  };
+  assert.equal(await check(staff), 'Leadership only.');
+  const owner = member(guild.ownerId);
+  const previous = guild.members.cache;
+  guild.members.cache = map(owner, sender);
+  let result;
+  try {
+    result = await check(owner);
+  } finally {
+    guild.members.cache = previous;
+  }
+  assert.match(result, /<#waiting> · Business · Leadership/);
+  assert.doesNotMatch(result, /private|<@/);
+  guild.channels.cache.delete(c.id);
+});
+
+test('public forum starters, titles, edits and replies get silent review, with no private thread reporting', async () => {
+  const { checkForumStarter, flagPublicPost } = await import('../dist/moderation.js');
+  const reports = room('reports', 'reports');
+  const alerts = [];
+  reports.send = async (m) => {
+    assert.ok(m.flags & MessageFlags.SuppressNotifications);
+    assert.deepEqual(m.allowedMentions.parse, []);
+    alerts.push(JSON.stringify(wire(m)));
+  };
+  const bad = 'https://discord-test.invalid/offer';
+  const parent = { type: 15, id: 'gallery', permissionsFor: () => bits(V.ViewChannel) };
+  const thread = { type: 11, id: 'starter', guild, parent, name: bad };
+  const post = { id: thread.id, author: { id: 'artist1' }, content: 'hi', channel: thread, channelId: thread.id, guild, url: 'https://discord.com/channels/1/2/3' };
+  thread.fetchStarterMessage = async () => post;
+  await checkForumStarter(thread);
+  await flagPublicPost(post);
+  assert.equal(alerts.length, 1);
+  const reply = { ...post, author: { id: 'artist2' }, id: 'reply', content: bad };
+  await flagPublicPost({ ...reply, channel: { ...thread, type: 12 } });
+  await flagPublicPost({ ...reply, channel: { ...thread, parent: null } });
+  await flagPublicPost({ ...reply, channel: { ...thread, parent: { ...parent, permissionsFor: () => bits() } } });
+  await flagPublicPost({ ...reply, webhookId: 'webhook' });
+  assert.equal(alerts.length, 1);
+  await flagPublicPost(reply);
+  await flagPublicPost({ ...reply, author: { id: 'artist3' } }, true);
+  assert.equal(alerts.length, 3);
+  assert.ok(alerts.every(a => !a.includes(bad)));
 });
 
 test('welcome deduplication distinguishes a rejoin, renders artwork and keeps public help available', async () => {
@@ -324,8 +390,10 @@ test('welcome deduplication distinguishes a rejoin, renders artwork and keeps pu
     'faq',
     'help',
     'links',
+    'my-requests',
     'preview-join',
     'promote',
+    'queue',
     'radio',
     'releases',
     'setup',

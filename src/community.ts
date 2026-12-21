@@ -41,7 +41,7 @@ export function guide(guild: Guild | null, banner = false) {
   panel.addTextDisplayComponents((t) =>
     t.setContent(
       linkRooms(
-        '## Welcome to Pulsify\nRead #house-rules, set your character name as your nickname and introduce yourself in #the-lobby. Try `/radio`, `/charts` or `/releases` to hear what’s new.',
+        '## Welcome to Pulsify\nRead #house-rules, set your character name as your nickname and introduce yourself in #the-lobby. Share photos in #the-gallery. Try `/radio`, `/charts` or `/releases` to hear what’s new.',
         guild,
       ),
     ),

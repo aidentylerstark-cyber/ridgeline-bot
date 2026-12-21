@@ -1,4 +1,4 @@
-import { ChannelType, type Message } from 'discord.js';
+import { ChannelType, MessageFlags, type Message, type ThreadChannel } from 'discord.js';
 import { privateRoom } from './access.js';
 import { config } from './config.js';
 import { cardMessage } from './cards.js';
@@ -39,29 +39,51 @@ export function reviewReason(author: string, text: string, now = Date.now(), edi
   return reason;
 }
 
+// Discord can deliver both threadCreate and messageCreate for the same forum starter.
+const starters = new Set<string>();
+
+export async function checkForumStarter(thread: ThreadChannel) {
+  if (
+    thread.guild.id !== config.guildId ||
+    thread.type !== ChannelType.PublicThread ||
+    thread.parent?.type !== ChannelType.GuildForum ||
+    !thread.parent.permissionsFor(thread.guild.roles.everyone)?.has('ViewChannel') ||
+    starters.has(thread.id)
+  ) return;
+  const message = await thread.fetchStarterMessage();
+  if (message) await flagPublicPost(message);
+}
+
 export async function flagPublicPost(message: Message, edited = false) {
   const guild = message.guild;
+  if (!guild || guild.id !== config.guildId || message.author.bot || message.webhookId) return;
+  const channel = message.channel;
+  const source = channel.type === ChannelType.PublicThread ? channel.parent : channel;
   if (
-    !guild ||
-    guild.id !== config.guildId ||
-    message.author.bot ||
-    message.webhookId ||
-    message.channel.type !== ChannelType.GuildText ||
-    !message.channel.permissionsFor(guild.roles.everyone)?.has('ViewChannel')
-  )
-    return;
+    !source ||
+    (source.type !== ChannelType.GuildText && source.type !== ChannelType.GuildForum) ||
+    !source.permissionsFor(guild.roles.everyone)?.has('ViewChannel')
+  ) return;
   const dest = privateRoom(guild, 'reports');
-  if (!dest || dest.id === message.channelId) return;
-  const reason = reviewReason(message.author.id, message.content, Date.now(), edited);
+  if (!dest || dest.id === source.id) return;
+  let text = message.content;
+  if (channel.type === ChannelType.PublicThread && source.type === ChannelType.GuildForum && message.id === channel.id) {
+    if (!edited && starters.has(message.id)) return;
+    starters.add(message.id);
+    if (starters.size > 2000) starters.delete(starters.values().next().value!);
+    text = channel.name + '\n' + text;
+  }
+  const reason = reviewReason(message.author.id, text, Date.now(), edited);
   if (!reason) return;
   // Staff inspect the original in context. Never copy a URL, ping, delete, or sanction.
-  await dest.send(
-    cardMessage({
+  await dest.send({
+    ...cardMessage({
       color: 0xffb020,
       eyebrow: 'Staff review · no action taken',
       title: reason,
       description: '<@' + message.author.id + '> in <#' + message.channelId + '> · [Review message](' + message.url + ')',
       timestamp: true,
     }),
-  );
+    flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications,
+  });
 }
