@@ -10,6 +10,7 @@ export const ARROW = '➤';
 const ROOM_EMOJI: Record<string, string> = {
   // FRONT DESK
   welcome: '👋',
+  'start-here': '🧭',
   'house-rules': '📜',
   'tuning-in': '🎧',
   'role-request': '🏷️',
@@ -17,6 +18,9 @@ const ROOM_EMOJI: Record<string, string> = {
   'site-updates': '🆕',
   'pulsify-mail': '📧',
   // THE FLOOR
+  'out-now': '💿',
+  'on-air': '📻',
+  'the-pulsify-10': '🏆',
   'the-lobby': '💬',
   'merch-shops': '🛍️',
   'verified-partners': '🤝',
@@ -44,6 +48,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
   BUSINESS: '💼',
   PARTNERS: '🤝',
   'PULSIFY MAIL': '📬',
+  'CLOSED MAIL': '🗄️',
   'BACK OFFICE': '🔒',
 };
 
@@ -59,11 +64,15 @@ export const categoryNameOf = (name: string) => {
   return bare ?? name;
 };
 
-/** A non-category room by slug (labelled or not). */
 export function findRoom(guild: Guild | null | undefined, slug: string): GuildBasedChannel | undefined {
-  return guild?.channels.cache.find((c) => c.type !== ChannelType.GuildCategory && slugOf(c.name) === slug);
+  const id = process.env[slug.toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_CHANNEL_ID']?.trim();
+  const matches = guild?.channels.cache.filter(
+    (c) => c.type !== ChannelType.GuildCategory && !c.isThread() && (id ? c.id === id : slugOf(c.name) === slug),
+  );
+  return matches?.size === 1 ? matches.first() : undefined;
 }
 
 export function findCategory(guild: Guild, name: string): CategoryChannel | undefined {
-  return guild.channels.cache.find((c): c is CategoryChannel => c.type === ChannelType.GuildCategory && categoryNameOf(c.name) === name);
+  const matches = guild.channels.cache.filter((c): c is CategoryChannel => c.type === ChannelType.GuildCategory && categoryNameOf(c.name) === name);
+  return matches.size === 1 ? matches.first() : undefined;
 }

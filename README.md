@@ -1,0 +1,57 @@
+# Pulsify Discord
+
+Pulsify's Discord bot serves one configured guild. It runs separately from the web app. The bot uses public Pulsify endpoints for music and shop data. It does not need the website's database credentials.
+
+## Before rollout
+
+1. Use Node 24 and a separate Discord application and guild for staging. Set `GUILD_ID` explicitly. The fallback points at the real Pulsify server. Set `DISCORD_TOKEN` in the service's secret settings only. Never post a token in chat, a commit or a ticket.
+2. Enable Server Members and Message Content privileged intents. Invite with bot and application command scopes. Give the bot visibility, history, posting, file, embed and pin access in the rooms it uses. Ticket permissions and role assignments require Manage Channels and Manage Roles. Forum cards use Manage Threads. Audit attribution and invite tracking require View Audit Log and Manage Server respectively. Keep staff administrator roles above the bot and grant only necessary permissions. The bot must outrank the ordinary roles it grants.
+3. Run `npm ci`, `npm run typecheck`, `npm test` and `npm audit`. Tests use fake users, stubbed Discord login, mock feeds and a temporary SQLite directory. Never use production credentials for tests.
+4. On Railway use the repository Dockerfile, a single always-on replica and a persistent volume at `/data`. Set `BOT_DATA_DIR` only to override the detected mount path. Without a volume, state in `.data` will be lost on redeploy. Keep the volume private and backed up. SQLite stores IDs, counters, mappings and delivery state. The lock prevents overlapping workers on the same filesystem only. Stop any other host or Replit instance using this bot identity before cutover.
+5. The configured HTTP readiness check is `/ready`. The bot responds 503 until Discord is ready, the guild is available, the roster has loaded and commands are registered. `/live` checks the process alone. Check `/status` for individual feature issues.
+
+## Existing Pulsify server
+
+Run `npm run setup:permissions` in a trusted environment with the guild selected to inventory roles, private destinations, legacy partner bindings and configuration problems. With a production image, use `node dist/setup/audit-permissions.js`. Output includes staff IDs. Keep it private. The former reset and owner scripts only produce this report. Assign administrator roles manually. Review who has Administrator, especially GTA:W Staff. Discord administrators bypass all room restrictions.
+
+After deploying, the Discord server owner can run **/setup**. Review every role ID and room in the private preview before applying it. The preview expires after five minutes. It binds the listed role IDs, restricts the existing mail archive, creates or reuses the four community rooms, pins the guide and activates the feeds. It does not grant administrator roles, delete history or provision an entire empty server. Review partial failures with **/status** and preview again. Explicit environment IDs take precedence. Verify employee records and previous mail logs separately. Older transcripts lost before this release cannot be recreated from missing channels.
+
+| Room | Behavior |
+| --- | --- |
+| #start-here | Pinned guide with private FAQ, verification, booking and promotion controls |
+| #out-now | Checks every five minutes. Seeds the existing catalog silently and groups up to six new releases per post from the last 72 hours. |
+| #the-pulsify-10 | Checks for completed editions every 30 minutes. Posts the latest final chart once per edition. |
+| #on-air | Updates one Station 327 card every minute when the track or status changes. |
+| #reports | Private moderator review of suspected spam, repeated messages, mass mentions and suspicious links in public text rooms. No automatic punishment or deletion. |
+
+The alert rules are heuristics and require human review. Alerts contain a link to the original message and the reason. They do not quote the message. Edited and deleted message content logging is disabled unless specific public text room IDs are listed in `PUBLIC_LOG_CHANNEL_IDS`. Private channels and threads are excluded.
+
+## Discord artwork
+
+- The [1600 × 900 skyline](assets/pulsify-banner.jpg) appears when the welcome panel is built and when the owner installs the pinned Start Here guide with file access. To replace the actual server banner separately, run `npm run setup:banner -- --apply=GUILD_ID` (or `node dist/setup/build-banner.js --apply=GUILD_ID` in production) with the numeric server ID. This requires Manage Server and Discord's Banner feature. Startup never changes the guild banner.
+- New welcome cards use the member's Discord avatar. Employee passes use the submitted character photo and omit phone and routing details. Those fields stay in the restricted directory. Existing badges are refreshed on the next filing.
+- Station 327 uses the current record's cover or artist photo. The weekly poster uses the number-one artist's photo. Both private lookups and public feeds keep the track details and links in Discord text. The waveforms are decorative.
+- Music images come from Pulsify's public media store. Explicit records, flagged or unclassified artwork, unsupported sources and failed downloads fall back to the Pulse logo. The bot can still post the music text without file permissions. Published charts are never automatically reposted for a design change.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| /help, /links, /faq | Member guide, links and answers |
+| /radio, /charts, /releases | Private music lookups |
+| /book | Open a booking form or use an artist slug for a direct booking link |
+| /promote | Send a campaign enquiry to the business desk |
+| /verify | Open the existing role request panel. Staff decide applications. |
+| /preview-join | Preview the welcome card |
+| /merch | Staff link or unlink artist pages |
+| /update | Verified leadership post site news |
+| /status | Staff check permissions and sync health |
+| /setup | Server owner previews and applies community setup |
+
+## Operational checks
+
+- Verify room audience using test members in staging. Mail and record rooms must deny View Channel to everyone by default. Set explicit private room IDs where available. The bot rejects ambiguous private destinations, unexpected viewers, wrong categories and mismatched bindings. Existing staff roles need the verified IDs shown in `.env.example` or owner approval. Bind each legacy partner room to a reviewed, zero-permission business role via `PARTNER_ROLE_<room-id>`. Never reuse staff or member roles for businesses.
+- Close a test conversation with attachments. Confirm that the archive has its transcript, the original room is retained, and neither the sender nor the desk can read it after closure unless independently authorized as leadership or an administrator. No transcript is sent by DM. If the archive fails, preserve the original. Original attachments remain in Discord. Links in transcripts may expire. Plan a restricted manual retention review as server channel limits approach.
+- Test staff and nonstaff role decisions, employee updates, private moderator reports and a restart. The bot uses one active worker. Back up the volume before switching releases. For rollback, stop this worker before starting a previous version and keep sensitive workflows paused if reverting to older behavior.
+- The optional CLI builders change server settings only with an explicit guild flag, for example `npm run setup:community -- --apply=GUILD_ID` using the actual numeric ID. Run setup from the same volume if relying on saved bindings. Existing room permissions can be replaced by the relevant builder. Review them before applying. Do not rerun all setup scripts as part of deployment.
+- For a new staging server prepare FRONT DESK, THE FLOOR and BACK OFFICE first. Use the welcome, back-office, business, mail, partners, merch and community builders as needed. Discord may reject onboarding when its required default channels are unavailable. The builder preserves the current onboarding configuration on rejection. Setup can always be completed manually.

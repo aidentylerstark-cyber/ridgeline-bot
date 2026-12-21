@@ -9,16 +9,15 @@ function required(...names: string[]): string {
   process.exit(1);
 }
 
-/** A Discord ID from the environment, without the stray spaces, quotes or punctuation a dashboard paste can add. */
+/** Reject malformed IDs rather than guessing which server was intended. */
 function snowflake(name: string, fallback?: string): string | undefined {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
-  const id = raw.replace(/\D/g, '');
+  const id = raw;
   if (!/^\d{17,20}$/.test(id)) {
     console.error(`[Discord Bot] ${name} should be a Discord ID (17-20 digits), got "${raw}"`);
     process.exit(1);
   }
-  if (id !== raw) console.warn(`[Discord Bot] ${name} had extra characters ("${raw}"); using ${id}`);
   return id;
 }
 

@@ -1,3 +1,5 @@
+import { roleFor } from '../access.js';
+import { LEADERSHIP_ROLES } from '../config.js';
 /**
  * Pulsify Mail, its own section: the PULSIFY MAIL category holds #pulsify-mail (the inbox panel, public) at the top
  * and every conversation room under it (each visible only to its sender and desk). #mail-archive sits in
@@ -16,12 +18,16 @@ await withGuild(async (guild) => {
   await Promise.all([guild.roles.fetch(), guild.channels.fetch()]);
   const V = PermissionFlagsBits;
   const bot = guild.client.user.id;
-  const moderator = guild.roles.cache.find((r) => r.name === 'Moderator');
 
   // The section itself is hidden by default; the inbox opts everyone in, each conversation opts in its own people.
   const mail = await ensureCategory(guild, MAIL_CATEGORY, [
     { id: guild.id, deny: [V.ViewChannel] },
     { id: bot, allow: [V.ViewChannel, V.ManageChannels, V.SendMessages] },
+  ]);
+
+  await ensureCategory(guild, 'CLOSED MAIL', [
+    { id: guild.id, deny: [V.ViewChannel] },
+    { id: bot, allow: [V.ViewChannel, V.ManageChannels] },
   ]);
 
   // Inbox panel: everyone reads, only the bot posts.
@@ -47,16 +53,20 @@ await withGuild(async (guild) => {
     console.log('[Pulsify] Posted the Pulsify Mail panel');
   }
 
-  // Transcripts: staff only, written by the bot.
+  // Transcripts: administrators only, written by the bot.
   const backOffice = findCategory(guild, 'BACK OFFICE');
   let archive: TextChannel | undefined;
   if (backOffice) {
     archive = await ensureRoom(guild, backOffice, {
       name: ARCHIVE_ROOM,
-      topic: 'Automatic. Every closed Pulsify Mail conversation: who wrote to which desk, who closed it, the closing note, and the full email-style transcript. Read-only.',
+      topic:
+        'Automatic. Every closed Pulsify Mail conversation: who wrote to which desk, who closed it, the closing note, and the full email-style transcript. Read-only.',
       overwrites: [
         { id: guild.id, deny: [V.ViewChannel] },
-        ...(moderator ? [{ id: moderator.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.AddReactions, V.CreatePublicThreads, V.CreatePrivateThreads] }] : []),
+        ...LEADERSHIP_ROLES.flatMap((name) => {
+          const role = roleFor(guild, name);
+          return role ? [{ id: role.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages] }] : [];
+        }),
         { id: bot, allow: [V.ViewChannel, V.SendMessages, V.EmbedLinks, V.AttachFiles, V.ReadMessageHistory] },
       ],
     });

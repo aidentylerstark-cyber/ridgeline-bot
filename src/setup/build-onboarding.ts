@@ -14,8 +14,18 @@ import { findRoom } from '../rooms.js';
 
 // Named exactly as the site's shelves.
 const GENRES = [
-  'Hip-Hop', 'R&B & Soul', 'Gospel', 'Funk & Disco', 'Rock', 'Pop',
-  'Electronic', 'Latin', 'Country', 'Jazz & Blues', 'Reggae & Dancehall', 'Classical & Score',
+  'Hip-Hop',
+  'R&B & Soul',
+  'Gospel',
+  'Funk & Disco',
+  'Rock',
+  'Pop',
+  'Electronic',
+  'Latin',
+  'Country',
+  'Jazz & Blues',
+  'Reggae & Dancehall',
+  'Classical & Score',
 ];
 const GENRE_COLOR = 0x2f5f43;
 const ARTIST_COLOR = 0x7fffb2;
@@ -23,20 +33,24 @@ const ARTIST_COLOR = 0x7fffb2;
 const FLOOR = 'THE FLOOR';
 // Rooms from earlier versions that should no longer exist.
 // #check-in was replaced by the Artist request in #role-request.
-const RETIRED_ROOMS = ['bookings-and-business', 'check-in'];
+
 const ROOMS = {
   lobby: {
     name: 'the-lobby',
     topic:
       'The main hangout, in character: Los Santos talking music. Say hello, catch up, share a playlist, a sleeve, the record you ' +
-      'can\'t stop playing, or your take on this week\'s Pulsify 10. Any pulsify.world link unfurls as its own card. Anything out of character goes in (( )). 5-second slow mode.',
+      "can't stop playing, or your take on this week's Pulsify 10. Any pulsify.world link unfurls as its own card. Anything out of character goes in (( )). 5-second slow mode.",
     slowmode: 5,
   },
 };
 
 async function ensureRole(guild: Guild, name: string, options: { color?: number; hoist?: boolean }): Promise<Role> {
   const existing = guild.roles.cache.find((r) => r.name === name);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.permissions.bitfield !== 0n || !existing.editable || guild.roles.cache.filter((r) => r.name === name).size !== 1)
+      throw new Error('Check onboarding role ' + name);
+    return existing;
+  }
   const role = await guild.roles.create({
     name,
     colors: options.color ? { primaryColor: options.color } : undefined,
@@ -66,13 +80,6 @@ await withGuild(async (guild) => {
   const lobby = await ensureRoom(guild, floor, ROOMS.lobby);
   // #merch-shops is the artist storefront forum, built and kept up to date by setup:merch and the bot.
   const merch = room(guild, 'merch-shops');
-  for (const name of RETIRED_ROOMS) {
-    const old = findRoom(guild, name);
-    if (old) {
-      await old.delete('No longer needed');
-      console.log(`[Pulsify] Removed #${name}`);
-    }
-  }
   await guild.channels.setPositions([lobby, merch].filter((c) => c !== undefined).map((c, i) => ({ channel: c.id, position: i })));
 
   const welcome = room(guild, 'welcome');
@@ -133,17 +140,20 @@ await withGuild(async (guild) => {
       ],
     },
   ];
-  const defaultChannels = [welcome?.id, rules?.id, room(guild, 'tuning-in')?.id, roleRequest?.id, lobby.id, merch?.id].filter(
-    (id): id is string => Boolean(id),
-  );
+  const defaultChannels = [
+    welcome?.id,
+    rules?.id,
+    room(guild, 'tuning-in')?.id,
+    roleRequest?.id,
+    lobby.id,
+    merch?.id,
+    room(guild, 'start-here')?.id,
+    room(guild, 'out-now')?.id,
+    room(guild, 'on-air')?.id,
+    room(guild, 'the-pulsify-10')?.id,
+  ].filter((id): id is string => Boolean(id));
 
-  try {
-    await guild.editOnboarding({ prompts, defaultChannels, enabled: true, mode: GuildOnboardingMode.OnboardingDefault });
-    console.log('[Pulsify] Onboarding on');
-  } catch (err) {
-    // Discord won't enable onboarding until there are enough default rooms open for chat.
-    console.warn(`[Discord Bot] Onboarding can't go live yet (${(err as Error).message}); saving it switched off.`);
-    await guild.editOnboarding({ prompts, defaultChannels, enabled: false, mode: GuildOnboardingMode.OnboardingDefault });
-    console.log('[Pulsify] Onboarding saved (off)');
-  }
+  // Leave the current onboarding configuration intact when Discord rejects this plan.
+  await guild.editOnboarding({ prompts, defaultChannels, enabled: true, mode: GuildOnboardingMode.OnboardingDefault });
+  console.log('[Pulsify] Onboarding on');
 });

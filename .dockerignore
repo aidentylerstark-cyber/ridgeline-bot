@@ -13,3 +13,6 @@ dist
 # Original brand files; the bot uses the prepared copies in assets/
 *.png
 !assets/**/*.png
+
+.data
+*.sqlite*

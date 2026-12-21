@@ -1,3 +1,5 @@
+import { roleFor } from '../access.js';
+import { ensureUpdatesRoom } from '../updates.js';
 /**
  * Build FRONT DESK: #welcome (pinned first words), #house-rules, #tuning-in (join cards),
  * #role-request (genre picks and role requests) and #facebrowser (Pulsify's Facebrowser posts).
@@ -19,11 +21,22 @@ const readOnly = (guild: Guild) => [
   {
     id: guild.id,
     allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory],
-    deny: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.AddReactions, PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads],
+    deny: [
+      PermissionFlagsBits.SendMessages,
+      PermissionFlagsBits.AddReactions,
+      PermissionFlagsBits.CreatePublicThreads,
+      PermissionFlagsBits.CreatePrivateThreads,
+    ],
   },
   {
     id: guild.client.user.id,
-    allow: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles, PermissionFlagsBits.ManageMessages, PermissionFlagsBits.PinMessages],
+    allow: [
+      PermissionFlagsBits.SendMessages,
+      PermissionFlagsBits.EmbedLinks,
+      PermissionFlagsBits.AttachFiles,
+      PermissionFlagsBits.ManageMessages,
+      PermissionFlagsBits.PinMessages,
+    ],
   },
 ];
 
@@ -39,14 +52,14 @@ const ROOMS = {
     name: 'house-rules',
     topic:
       'The rules of the house. Read them once. Respect everyone, no spam, put out only records you made or hold the rights to, ' +
-      'no real-world personal details, every $ is in-game, and explicit work stays flagged. The moderators\' word is final. ' +
+      "no real-world personal details, every $ is in-game, and explicit work stays flagged. The moderators' word is final. " +
       `Full rules: ${brand.links.rules}`,
   },
   roles: {
     name: ROLE_ROOM,
     topic:
       'Pick your sound: choose the genres you listen to and get their roles instantly. Request a role: Artist (approved by a moderator), ' +
-      'Pulsify Employee, Verified Business Partner or GTA:W Staff (approved by the CEO, COO or President). Use the menus in the pinned panel; you get a DM with the answer.',
+      'Pulsify Employee, Verified Business Partner or Partner Employee (approved by the CEO, COO or President). Use the menus in the pinned panel; you get a DM with the answer.',
   },
   facebrowser: {
     name: 'facebrowser',
@@ -62,11 +75,12 @@ const ROOMS = {
   },
 };
 
-/** Remove the bot's previous posts so re-running doesn't stack duplicate panels. */
-async function clearOwnPosts(channel: TextChannel): Promise<void> {
-  const recent = await channel.messages.fetch({ limit: 50 });
-  for (const m of recent.filter((m) => m.author.id === channel.client.user.id).values()) {
-    await m.delete().catch(() => {});
+async function panel(room: TextChannel, payload: import('discord.js').MessageCreateOptions) {
+  const existing = (await room.messages.fetchPins()).items.find((p) => p.message.author.id === room.client.user.id)?.message;
+  if (existing) {
+    await existing.edit({ components: payload.components, files: payload.files, attachments: [] });
+  } else {
+    await (await room.send(payload)).pin();
   }
 }
 
@@ -78,12 +92,14 @@ await withGuild(async (guild) => {
   const arrivals = await ensureRoom(guild, category, { ...ROOMS.arrivals, overwrites: readOnly(guild) });
   const roles = await ensureRoom(guild, category, { ...ROOMS.roles, overwrites: readOnly(guild) });
   // Members read; leadership and GTA:W Staff (Administrator) and Pulsify Employees share the Facebrowser posts.
-  const employee = guild.roles.cache.find((r) => r.name === 'Pulsify Employee');
+  const employee = roleFor(guild, 'Pulsify Employee');
   const facebrowser = await ensureRoom(guild, category, {
     ...ROOMS.facebrowser,
     overwrites: [
       ...readOnly(guild),
-      ...(employee ? [{ id: employee.id, allow: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles] }] : []),
+      ...(employee
+        ? [{ id: employee.id, allow: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles] }]
+        : []),
     ],
   });
   await guild.channels.setPositions([
@@ -91,17 +107,10 @@ await withGuild(async (guild) => {
     ...[welcome, rules, arrivals, roles, facebrowser].map((c, i) => ({ channel: c.id, position: i })),
   ]);
 
-  await clearOwnPosts(welcome);
-  const panel = await welcome.send(welcomePanelMessage(guild));
-  await panel.pin().catch(() => {});
-
-  await clearOwnPosts(rules);
-  const houseRules = await rules.send(rulesMessage());
-  await houseRules.pin().catch(() => {});
-
-  await clearOwnPosts(roles);
-  const rolePanel = await roles.send(rolePanelMessage());
-  await rolePanel.pin().catch(() => {});
+  await panel(welcome, welcomePanelMessage(guild));
+  await panel(rules, rulesMessage());
+  await panel(roles, rolePanelMessage());
+  await ensureUpdatesRoom(guild);
 
   // Join cards land in #tuning-in; hide Discord's built-in join message so members aren't greeted twice.
   // The icon is only uploaded once: re-sending it on every run trips Discord's rate limit and hangs the script.

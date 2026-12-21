@@ -1,7 +1,8 @@
+import { roleFor } from '../access.js';
 /**
  * BACK OFFICE: the staff-only category — staff chat, reports, and the bot's log rooms.
  * Visible to the Moderator role (created here, below GTA:W Staff) and to the CEO, COO, President and GTA:W Staff via Administrator.
- * Also moves Discord's community moderator channel to #mod-chat and removes the old #moderator-only.
+ * Also moves Discord's community moderator channel to #mod-chat and retains the old #moderator-only.
  * (#staff-announcements lives in BUSINESS; see setup:business.)
  * Safe to re-run — reuses roles and rooms by name.
  *
@@ -36,15 +37,15 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
   {
     name: REVIEW_ROOM,
     topic:
-      'Role requests from #role-request, one card each with the member\'s answer. Moderators decide Artist; only the CEO, COO or President can decide ' +
-      'Pulsify Employee, Verified Business Partner and GTA:W Staff. Press Approve or Deny; the member gets a DM and the role change shows in mod-log.',
+      "Role requests from #role-request, one card each with the member's answer. Moderators decide Artist; only the CEO, COO or President can decide " +
+      'Pulsify Employee and business partner requests. Press Approve or Deny; the member gets a DM and the role change shows in mod-log.',
     botPosts: false,
   },
   {
     name: LOG_ROOMS.mod,
     topic:
       'Automatic, written by the Pulsify bot. Every ban, unban, kick, timeout (with its length), role change and voice mute or deafen, ' +
-      'with who did it, their reason and the member\'s roles. Read-only.',
+      "with who did it, their reason and the member's roles. Read-only.",
     botPosts: true,
   },
   {
@@ -57,7 +58,7 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
   {
     name: LOG_ROOMS.message,
     topic:
-      'Automatic. Deleted messages with their full text, attachments (name, size, link), replies and who deleted them; bulk deletes with a transcript file; ' +
+      'Automatic. Deleted messages in explicitly enabled public rooms with available text, attachments (name, size, link), replies and who deleted them; bulk deletes with a transcript file; ' +
       'and edits with before, after and a jump link. The log rooms themselves are not logged. Read-only.',
     botPosts: true,
   },
@@ -76,8 +77,9 @@ const ROOMS: { name: string; topic: string; botPosts: boolean }[] = [
 ];
 
 async function ensureModerator(guild: Guild): Promise<Role> {
-  const existing = guild.roles.cache.find((r) => r.name === 'Moderator');
+  const existing = roleFor(guild, 'Moderator');
   if (existing) return existing;
+  if (guild.roles.cache.some((r) => r.name === 'Moderator')) throw new Error('Verify MODERATOR_ROLE_ID before setup.');
   const staffRole = guild.roles.cache.find((r) => r.name === 'GTA:W Staff');
   const role = await guild.roles.create({
     name: 'Moderator',
@@ -123,17 +125,9 @@ await withGuild(async (guild) => {
 
   // Community servers must keep a moderator updates channel; point it at #mod-chat, then the old one can go.
   await guild.edit({ publicUpdatesChannel: rooms['mod-chat'].id, safetyAlertsChannel: rooms['mod-chat'].id });
-  // Discord ignores bot changes to the community updates channel, so if it still points at #moderator-only,
-  // tuck that room into BACK OFFICE and leave the switch to a person (Server Settings → Community).
-  const old = findRoom(guild, 'moderator-only');
-  if (old && !old.isDMBased()) {
-    try {
-      await old.delete('Replaced by #mod-chat');
-      console.log('[Pulsify] Removed #moderator-only');
-    } catch {
-      if (old.parentId !== category.id && 'setParent' in old) await old.setParent(category.id, { lockPermissions: true });
-      console.warn('[Discord Bot] #moderator-only is still the community updates channel — switch it to #mod-chat in Server Settings → Community, then delete it.');
-    }
-  }
-  console.log(`[Pulsify] Back office built: ${Object.keys(rooms).map((n) => `#${n}`).join(', ')}`);
+  console.log(
+    `[Pulsify] Back office built: ${Object.keys(rooms)
+      .map((n) => `#${n}`)
+      .join(', ')}`,
+  );
 });

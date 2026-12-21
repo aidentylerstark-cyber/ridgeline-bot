@@ -1,3 +1,6 @@
+import { entries, read, save } from './state.js';
+import { download } from './download.js';
+import { holds, privateRoom } from './access.js';
 import { createHash } from 'node:crypto';
 import {
   AttachmentBuilder,
@@ -19,7 +22,6 @@ import {
   type MediaGalleryItemBuilder,
   type Message,
   type MessageCreateOptions,
-  type TextChannel,
   type ThreadChannel,
 } from 'discord.js';
 import { brand, config } from './config.js';
@@ -31,7 +33,7 @@ import { findCategory, findRoom, roomLabel } from './rooms.js';
  * The bot keeps it in step with the site. Each post's starter card is the shop: its card image as the tile, every
  * item with its price, stock and sale dates, and a button to the shop. New items, last-day sales and sell-outs are
  * posted into the artist's post, so anyone following it hears about them, and the post rises to the top.
- * Nothing is stored: the forum is the record. A post is found by its shop button, its content version is in its
+ * Persistent state records delivery and artist identity. A post is found by its shop button, its content version is in its
  * image's file name, and each announcement carries a marker in its button link so it is never posted twice.
  */
 export const MERCH_ROOM = 'merch-shops';
@@ -99,8 +101,7 @@ async function getJson<T>(path: string): Promise<T | undefined> {
 }
 
 async function getImage(url: string): Promise<Buffer | undefined> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).catch(() => undefined);
-  return res?.ok ? Buffer.from(await res.arrayBuffer()) : undefined;
+  return download(url).catch(() => undefined);
 }
 
 /** Every artist on the site; the list comes in pages. */
@@ -138,7 +139,8 @@ function shopCard(shop: Shop, memberId: string | undefined, image: string | unde
   const { artist } = shop;
   const shelf = shelfOf(shop);
   const container = new ContainerBuilder().setAccentColor(brand.color);
-  if (image) container.addMediaGalleryComponents((g) => g.addItems((i) => i.setURL(`attachment://${image}`).setDescription(`Merch by ${artist.name}`)));
+  if (image)
+    container.addMediaGalleryComponents((g) => g.addItems((i) => i.setURL(`attachment://${image}`).setDescription(`Merch by ${artist.name}`)));
   const about = [
     memberId && `**On Discord:** <@${memberId}>`,
     [artist.genre && `**Genre:** ${artist.genre}`, artist.label && `**Label:** ${artist.label}`].filter(Boolean).join(' · '),
@@ -146,13 +148,18 @@ function shopCard(shop: Shop, memberId: string | undefined, image: string | unde
   container.addTextDisplayComponents((t) =>
     t.setContent(
       `-# 🛍️ Artist merch\n### Merch by ${artist.name}\n` +
-        (shop.note ? (shop.note.length > 600 ? `${shop.note.slice(0, 599)}…` : shop.note) : `Custom ${artist.name} merch, made for ${brand.name}. Paid in $ through Fleeca.`) +
+        (shop.note
+          ? shop.note.length > 600
+            ? `${shop.note.slice(0, 599)}…`
+            : shop.note
+          : `Custom ${artist.name} merch, made for ${brand.name}. Paid in $ through Fleeca.`) +
         (about.length ? `\n\n${about.join('\n')}` : ''),
     ),
   );
   container.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   const lines = shelf.slice(0, MAX_ITEMS_ON_CARD).map((item) => `**${item.name}** · **${money(item.price)}**\n-# ${itemDetails(item)}`);
-  if (shelf.length > MAX_ITEMS_ON_CARD) lines.push(`-# …and ${shelf.length - MAX_ITEMS_ON_CARD} more in the shop.`);
+  while (lines.join('\n').length > 2450) lines.pop();
+  if (shelf.length > lines.length) lines.push(`-# …and ${shelf.length - lines.length} more in the shop.`);
   container.addTextDisplayComponents((t) =>
     t.setContent(shop.open && lines.length ? lines.join('\n') : '*Nothing on the shelf right now. Follow this post to hear about the next drop.*'),
   );
@@ -169,7 +176,21 @@ function shopCard(shop: Shop, memberId: string | undefined, image: string | unde
 
 /** A short version of everything the card shows, so a card is only re-sent when something on it changed. */
 function versionOf(shop: Shop, memberId: string | undefined): string {
-  const shelf = shelfOf(shop).map((i) => [i.id, i.name, i.price, i.stock, i.available, i.saleEnded, i.saleEndsAt, i.release?.out, i.coming?.dropsAt]);
+  const shelf = shelfOf(shop).map((i) => [
+    i.id,
+    i.name,
+    i.price,
+    i.stock,
+    i.available,
+    i.saleEnded,
+    i.saleEndsAt,
+    i.kind,
+    i.editionSize,
+    i.release?.title,
+    i.release?.out,
+    i.coming?.dropsAt,
+    i.images,
+  ]);
   const data = JSON.stringify([shop.artist.name, shop.artist.genre, shop.artist.label, shop.open, shop.note, memberId, shelf]);
   return createHash('sha1').update(data).digest('hex').slice(0, 10);
 }
@@ -190,7 +211,8 @@ function announcement(kind: Announcement, shop: Shop, item: ShopItem): MessageCr
       g.addItems(...images.map((src) => (i: MediaGalleryItemBuilder) => i.setURL(fileUrl(src)).setDescription(item.name).setSpoiler(item.sensitive))),
     );
   }
-  const description = kind === 'new' && item.description ? `\n\n${item.description.length > 500 ? `${item.description.slice(0, 499)}…` : item.description}` : '';
+  const description =
+    kind === 'new' && item.description ? `\n\n${item.description.length > 500 ? `${item.description.slice(0, 499)}…` : item.description}` : '';
   container.addTextDisplayComponents((t) => t.setContent(head + description));
   container.addActionRowComponents((row: ActionRowBuilder<ButtonBuilder>) =>
     linkRow(row, [[kind === 'sold-out' ? 'See the shop' : 'Get it', `${itemUrl(shop.artist.slug, item)}#${kind}`]]),
@@ -263,7 +285,11 @@ async function postsBySlug(forum: ForumChannel, fresh: boolean): Promise<Map<str
 const ARTIST_ROLE = 'Artist';
 const LINKED_LINE = '-# 🔗 Artist linked';
 const UNLINKED_LINE = '-# ✂️ Artist unlinked';
-const LINK_SCAN = 1000;
+interface ArtistLink {
+  id: string | null;
+  at: number;
+  by: string;
+}
 
 /**
  * Which member is which artist: artist slug → member id, or null when staff unlinked it. Read once from
@@ -284,18 +310,21 @@ function artistLinks(guild: Guild): Promise<Map<string, string | null>> {
 
 async function readLinks(guild: Guild): Promise<Map<string, string | null>> {
   const found = new Map<string, string | null>();
-  const room = findRoom(guild, REVIEW_ROOM) as TextChannel | undefined;
+  const room = privateRoom(guild, REVIEW_ROOM);
   const messages: Message[] = [];
   let before: string | undefined;
-  while (room && messages.length < LINK_SCAN) {
-    const batch = await room.messages.fetch({ limit: 100, before }).catch(() => undefined);
+  const stored = entries<ArtistLink>('artist:');
+  if (read<boolean>('linksImported')) return new Map(stored.map(([slug, value]) => [slug, value.id]));
+  if (!room) throw new Error('Private review room unavailable');
+  while (room) {
+    const batch = await room.messages.fetch({ limit: 100, before });
     if (!batch?.size) break;
     messages.push(...batch.values());
     before = batch.lastKey();
     if (batch.size < 100) break;
   }
   // Oldest first, so a later approval, link or unlink wins.
-  for (const message of messages.reverse()) {
+  for (const message of messages.sort((a, b) => (a.editedTimestamp ?? a.createdTimestamp) - (b.editedTimestamp ?? b.createdTimestamp))) {
     if (message.author.id !== guild.client.user.id) continue;
     const json = componentsJson(message);
     if (json.includes(LINKED_LINE) || json.includes(UNLINKED_LINE)) {
@@ -305,21 +334,29 @@ async function readLinks(guild: Guild): Promise<Map<string, string | null>> {
     }
     if (!json.includes('✅ Approved')) continue;
     const memberId = json.match(/rolereq:approve:artist:(\d+)/)?.[1];
-    const slug = json.match(new RegExp(`${ARTIST_PAGE_LABEL.replace(/\*/g, '\\*')}\\\\n[^"]*?pulsify\\.world/artists/([a-z0-9-]+)`, 'i'))?.[1]?.toLowerCase();
+    const slug = json
+      .match(new RegExp(`${ARTIST_PAGE_LABEL.replace(/\*/g, '\\*')}\\\\n[^"]*?pulsify\\.world/artists/([a-z0-9-]+)`, 'i'))?.[1]
+      ?.toLowerCase();
     if (memberId && slug) found.set(slug, memberId);
   }
+  for (const [slug, id] of found) {
+    if (!read('artist:' + slug)) save('artist:' + slug, { id, at: Date.now(), by: 'legacy' });
+  }
+  for (const [slug, link] of entries<ArtistLink>('artist:')) found.set(slug, link.id);
+  save('linksImported', true);
   return found;
 }
 
 /** An Artist request was approved: tag their shop post now. */
-export async function artistApproved(guild: Guild, slug: string, memberId: string): Promise<void> {
+export async function artistApproved(guild: Guild, slug: string, memberId: string, by: string): Promise<void> {
+  save('artist:' + slug, { id: memberId, at: Date.now(), by });
   (await artistLinks(guild)).set(slug, memberId);
   await syncMerch(guild, slug);
 }
 
 /** Staff link (or, with no member, unlink) an artist page to a member. Recorded in #role-requests so it outlasts restarts. */
 export async function setArtistLink(guild: Guild, slug: string, memberId: string | null, by: string): Promise<void> {
-  const room = findRoom(guild, REVIEW_ROOM) as TextChannel | undefined;
+  const room = privateRoom(guild, REVIEW_ROOM);
   if (!room) throw new Error(`#${REVIEW_ROOM} is missing; run setup:back-office`);
   const page = `${brand.links.website}/artists/${slug}`;
   const container = new ContainerBuilder()
@@ -332,13 +369,14 @@ export async function setArtistLink(guild: Guild, slug: string, memberId: string
       ),
     );
   await room.send({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+  save('artist:' + slug, { id: memberId, at: Date.now(), by });
   (await artistLinks(guild)).set(slug, memberId);
   await syncMerch(guild, slug);
 }
 
 /** A member gained or lost the Artist role: their posts gain or lose the tag. */
 export async function onArtistRoleChanged(before: GuildMember, after: GuildMember): Promise<void> {
-  const isArtist = (m: GuildMember) => m.roles.cache.some((r) => r.name === ARTIST_ROLE);
+  const isArtist = (m: GuildMember) => holds(m, ARTIST_ROLE);
   if (isArtist(before) === isArtist(after)) return;
   const map = await artistLinks(after.guild);
   const slugs = new Set([...map].filter(([, id]) => id === after.id).map(([slug]) => slug));
@@ -351,8 +389,10 @@ async function artistMember(guild: Guild, slug: string, onCard: string | undefin
   const map = await artistLinks(guild);
   const id = map.has(slug) ? map.get(slug) : onCard;
   if (!id) return undefined;
-  const member = await guild.members.fetch(id).catch(() => undefined);
-  return member?.roles.cache.some((r) => r.name === ARTIST_ROLE) ? id : undefined;
+  const member = await guild.members.fetch(id).catch((error: { code?: number }) => {
+    if (error.code !== 10007) throw error;
+  });
+  return member && holds(member, ARTIST_ROLE) ? id : undefined;
 }
 
 async function wake(thread: ThreadChannel): Promise<void> {
@@ -365,10 +405,12 @@ async function syncShop(forum: ForumChannel, shop: Shop, existing: Post | undefi
   // A shop gets a post once it has something on the shelf; after that the post stays, even between drops.
   if (!existing && !(shop.open && shelf.length)) return undefined;
   const version = versionOf(shop, memberId);
-  if (existing?.version === version) return existing;
+  if (existing?.version === version && !read('imageRetry:' + shop.artist.slug)) return existing;
 
   const image = `shop-${version}.png`;
   const png = await getImage(`${CARD_HOST}/artists/${shop.artist.slug}/shop.png?v=${version}`);
+  save('imageRetry:' + shop.artist.slug, !png);
+  if (existing?.card && !png) return existing;
   const container = shopCard(shop, memberId, png ? image : undefined, version);
   const files = png ? [new AttachmentBuilder(png, { name: image })] : [];
 
@@ -390,15 +432,15 @@ async function syncShop(forum: ForumChannel, shop: Shop, existing: Post | undefi
 }
 
 /** Last stock seen per item since start-up: a sell-out is only announced when the bot saw it in stock. */
-const lastStock = new Map<number, number | null>();
+const stockKey = (item: ShopItem) => 'stock:' + item.id;
 
 /** Post what happened in a shop since last time: new items, sales on their last day, sell-outs. */
 async function announce(post: Post, shop: Shop): Promise<void> {
   const now = Date.now();
   const due: [Announcement, ShopItem][] = [];
   for (const item of shelfOf(shop)) {
-    const before = lastStock.get(item.id);
-    lastStock.set(item.id, item.stock);
+    const before = read<number | null>(stockKey(item));
+    if (item.stock !== 0) save(stockKey(item), item.stock);
     // New: listed after the post opened, and recently (older ones were announced, or missed for good).
     const listed = new Date(item.createdAt).getTime();
     if (listed > post.thread.createdTimestamp! && now - listed < NEW_FOR_MS) due.push(['new', item]);
@@ -409,12 +451,18 @@ async function announce(post: Post, shop: Shop): Promise<void> {
   if (!due.length) return;
 
   // Announcements already posted carry their marker in their button link.
+  if (due.every(([kind, item]) => read('announced:' + post.thread.id + ':' + itemUrl(shop.artist.slug, item) + '#' + kind))) return;
   const recent = await post.thread.messages.fetch({ limit: 100 });
   const posted = [...recent.values()].map(componentsJson).join('\n');
   for (const [kind, item] of due) {
-    if (posted.includes(`${itemUrl(shop.artist.slug, item)}#${kind}`)) continue;
-    await wake(post.thread);
-    await post.thread.send(announcement(kind, shop, item));
+    const marker = itemUrl(shop.artist.slug, item) + '#' + kind;
+    const key = 'announced:' + post.thread.id + ':' + marker;
+    if (!read(key) && !posted.includes(marker)) {
+      await wake(post.thread);
+      await post.thread.send(announcement(kind, shop, item));
+    }
+    save(key, true);
+    if (kind === 'sold-out') save(stockKey(item), 0);
     console.log(`[Pulsify] Merch ${kind}: ${shop.artist.name} · ${item.name}`);
   }
 }
@@ -431,7 +479,7 @@ export function merchIntroMessage(guild: Guild): MessageCreateOptions & { flags:
             '-# 🛍️ Artist merch\n### Every artist, their own shop\n' +
               `Artists on ${brand.name} sell their own custom merch on [merch.pulsify.world](${brand.links.merch}): hats, shirts, hoodies and limited editions, ` +
               'paid in $ through Fleeca. Every shop has a post here with what is on the shelf, kept up to date by Pulsify.\n\n' +
-              '**Follow an artist\'s post** to hear first when they drop something new, when a sale is on its last day, and when an item sells out.\n\n' +
+              "**Follow an artist's post** to hear first when they drop something new, when a sale is on its last day, and when an item sells out.\n\n" +
               `Artists: request the Artist role in ${request ?? '#role-request'} to have your post tagged with you, then call **${brand.phone}** to get your shop set up.`,
           ),
         )
@@ -457,7 +505,16 @@ export async function ensureMerchForum(guild: Guild): Promise<ForumChannel> {
     },
     {
       id: guild.client.user.id,
-      allow: [V.ViewChannel, V.ReadMessageHistory, V.SendMessages, V.SendMessagesInThreads, V.ManageThreads, V.ManageMessages, V.EmbedLinks, V.AttachFiles],
+      allow: [
+        V.ViewChannel,
+        V.ReadMessageHistory,
+        V.SendMessages,
+        V.SendMessagesInThreads,
+        V.ManageThreads,
+        V.ManageMessages,
+        V.EmbedLinks,
+        V.AttachFiles,
+      ],
     },
   ];
   const floor = findCategory(guild, 'THE FLOOR');
@@ -488,16 +545,7 @@ export async function ensureMerchForum(guild: Guild): Promise<ForumChannel> {
   });
   console.log(`[Pulsify] Created the #${forum.name} forum`);
 
-  if (old) {
-    const posts = await old.messages.fetch({ limit: 100 });
-    if (posts.some((m) => !m.author.bot)) {
-      await old.permissionOverwrites.edit(guild.id, { SendMessages: false });
-      console.warn('[Pulsify] Members had posted in the old #merch-shops; it is kept, read-only, as #old-merch-shops. Delete it when you are done with it.');
-    } else {
-      await old.delete('Replaced by the merch-shops forum');
-      console.log('[Pulsify] Removed the old #merch-shops');
-    }
-  }
+  if (old) console.warn('[Pulsify] Legacy merch history retained for review.');
   return forum;
 }
 
@@ -546,25 +594,21 @@ export async function syncMerch(guild: Guild, only?: string): Promise<void> {
         console.warn(`[Discord Bot] Merch sync for ${slug} failed: ${(err as Error).message}`);
       }
     }
+    if (!failed && !only) save('merch:lastSuccess', Date.now());
     if (failed) console.warn(`[Discord Bot] Merch sync: ${failed} of ${slugs.length} shop(s) failed; they are retried next run`);
   })().finally(() => (running = undefined));
   await running;
 }
 
-/** Build the forum if it isn't there yet, sync now, then every 20 minutes for as long as the bot runs. */
+/** Sync the existing forum now, then every 20 minutes for as long as the bot runs. */
 export async function startMerchSync(client: Client<true>): Promise<void> {
   const guild = () => client.guilds.cache.get(config.guildId);
   const run = () => {
     const g = guild();
     if (g) syncMerch(g).catch((err) => console.error('[Discord Bot] Merch sync failed:', err));
   };
-  const g = guild();
-  if (g) {
-    try {
-      await ensureMerchIntro(g, await ensureMerchForum(g));
-    } catch (err) {
-      console.error('[Discord Bot] Could not build #merch-shops:', err);
-    }
+  if (!merchForum(client.guilds.cache.get(config.guildId)!)) {
+    console.warn('[Pulsify] Run setup:merch to enable storefront sync');
   }
   run();
   setInterval(run, SYNC_EVERY_MS).unref();
@@ -576,4 +620,4 @@ export async function artistName(slug: string): Promise<string | undefined> {
 }
 
 /** The artist slug in a Pulsify artist page or shop link. */
-export const artistSlugFrom = (text: string) => text.match(/pulsify\.world\/artists\/([a-z0-9-]+)/i)?.[1]?.toLowerCase();
+export const artistSlugFrom = (text: string) => text.match(/(?:^|https?:\/\/(?:merch\.)?)pulsify\.world\/artists\/([a-z0-9-]+)/i)?.[1]?.toLowerCase();
