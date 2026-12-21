@@ -178,3 +178,34 @@ test('unrelated pins, failed edits, custom access, ambiguous rooms and rejected 
     assert.equal(f.old.visible, true);
   }
 });
+
+test('the live check only reads public guide pins and fails on a duplicate room or disabled control', async () => {
+  const { checkFrontDesk } = await import('../dist/setup/check-front-desk.js');
+  const { guild } = fixture();
+  const hidden = [{ id: 'guild', deny: String(V.ViewChannel), allow: '0' }];
+  const channels = [
+    { id: 'front', type: 4, name: '🛎️ FRONT DESK' },
+    { id: 'guide', type: 0, name: '🧭➤start-here', parent_id: 'front' },
+    { id: 'staff', type: 0, name: 'role-requests', permission_overwrites: hidden },
+    { id: 'old', type: 0, name: 'role-request', permission_overwrites: hidden },
+  ];
+  const message = { author: guild.client.user, components: guide(guild, true).components.map((c) => c.toJSON()) };
+  const data = {
+    '/users/@me': { id: 'bot', bot: true },
+    '/guilds/guild/channels': channels,
+    '/guilds/guild/roles': [{ id: 'guild', permissions: String(V.ViewChannel | V.ReadMessageHistory) }],
+    '/channels/guide/messages/pins': { items: [{ message }], has_more: false },
+  };
+  const rest = {
+    get: async (path) => {
+      assert.ok(Object.hasOwn(data, path));
+      return data[path];
+    },
+  };
+  await checkFrontDesk(rest, guild.id);
+  channels[3].permission_overwrites = [];
+  await assert.rejects(checkFrontDesk(rest, guild.id), /public role/);
+  channels[3].permission_overwrites = hidden;
+  message.components[0].components.find((c) => c.components?.[0]?.custom_id === 'roles:request').components[0].disabled = true;
+  await assert.rejects(checkFrontDesk(rest, guild.id), /complete bot guide/);
+});
