@@ -1,9 +1,9 @@
+import { read, save } from './state.js';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ChannelType,
   ContainerBuilder,
   MessageFlags,
   SeparatorSpacingSize,
@@ -37,8 +37,10 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
   // Only rooms that exist are listed, so the map never points at something that isn't built yet.
   const line = (name: string, text: string) => (findRoom(guild, name) ? `${room(guild, name)} · ${text}` : null);
   const rooms = [
+    line('start-here', 'open the private help menu, book an act or request promotion.'),
+    line('site-updates', 'the latest changes on Pulsify.'),
     line('house-rules', 'the rules of the house. Read them once.'),
-    line('role-request', 'pick your genres, and request Artist, Verified Business Partner, Pulsify Employee or GTA:W Staff.'),
+    line('role-request', 'pick your genres, and request Artist, Verified Business Partner, Pulsify Employee or Partner Employee.'),
     line('the-lobby', 'the main hangout: general chat about anything, plus Los Santos talking music.'),
     line('merch-shops', "every artist's custom merch shop and their newest drops."),
     line('verified-partners', 'the businesses Pulsify works with, verified by leadership.'),
@@ -67,7 +69,9 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
         .setThumbnailAccessory((th) => th.setURL(ICON_URL).setDescription('Pulsify')),
     )
     .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Large))
-    .addTextDisplayComponents((t) => t.setContent(`### 🧭 Find your way around\n${rooms.map((r) => `• ${r}`).join('\n') || 'The rooms are being built.'}`))
+    .addTextDisplayComponents((t) =>
+      t.setContent(`### 🧭 Find your way around\n${rooms.map((r) => `• ${r}`).join('\n') || 'The rooms are being built.'}`),
+    )
     .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Large))
     .addTextDisplayComponents((t) =>
       t.setContent(
@@ -93,13 +97,28 @@ export function welcomePanelMessage(guild?: Guild | null): V2Message {
 export function rulesMessage(): V2Message {
   const rules = [
     ['Respectful communication', 'Polite, in character, to everyone. No harassment, hate speech or bullying.'],
-    ['No spam', 'No flooding the rooms, voice included: no repeated messages, nothing off-topic, no needless @mentions. One post per release, and let the record speak.'],
-    ['Your records are yours', 'Put out only what you made or hold the rights to. What is not yours comes down, and the account with it. Explicit records and suggestive or shocking artwork are flagged on the site, and are not posted here unflagged.'],
-    ['Respect privacy', "Do not share personal information, yours or anyone's: addresses, phone numbers, emails, anything real. In character means no real contact details, ever."],
+    [
+      'No spam',
+      'No flooding the rooms, voice included: no repeated messages, nothing off-topic, no needless @mentions. One post per release, and let the record speak.',
+    ],
+    [
+      'Your records are yours',
+      'Put out only what you made or hold the rights to. What is not yours comes down, and the account with it. Explicit records and suggestive or shocking artwork are flagged on the site, and are not posted here unflagged.',
+    ],
+    [
+      'Respect privacy',
+      "Do not share personal information, yours or anyone's: addresses, phone numbers, emails, anything real. In character means no real contact details, ever.",
+    ],
     ["Follow Discord's Terms of Service", 'and Community Guidelines.'],
-    ["Follow GTA World's rules", "Reports about a record go through the site's Report button, so there is a record of it; the moderators' word is final."],
+    [
+      "Follow GTA World's rules",
+      "Reports about a record go through the site's Report button, so there is a record of it; the moderators' word is final.",
+    ],
     ['Set your IC name', 'Please set your IC name when you join.'],
-    ['Out of character goes in (( ))', 'Every room here is in character. Anything out of character goes inside double brackets: (( like this )). Keep it short, and keep it rare.'],
+    [
+      'Out of character goes in (( ))',
+      'Every room here is in character. Anything out of character goes inside double brackets: (( like this )). Keep it short, and keep it rare.',
+    ],
   ];
   const container = new ContainerBuilder()
     .setAccentColor(brand.color)
@@ -126,7 +145,7 @@ export function rulesMessage(): V2Message {
 
 function ordinal(n: number): string {
   const tens = n % 100;
-  const suffix = tens >= 11 && tens <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th');
   return `${n}${suffix}`;
 }
 
@@ -177,9 +196,21 @@ export async function joinCardMessage(member: GuildMember, position = member.gui
 
   step(container, guild, '**① Read the house rules**\nOnce is enough. It is how the floor works.', 'house-rules', 'House rules');
   step(container, guild, '**② Set your IC name**\nTap your name in the member list → Edit Server Profile → Server Nickname.');
-  step(container, guild, `**③ Pick your sound**\nChoose your genres in ${room(guild, 'role-request')} to hear about new records in them.`, 'role-request', 'Pick genres');
+  step(
+    container,
+    guild,
+    `**③ Pick your sound**\nChoose your genres in ${room(guild, 'role-request')} to hear about new records in them.`,
+    'role-request',
+    'Pick genres',
+  );
   step(container, guild, `**④ Say hello**\nThe hangout is ${room(guild, 'the-lobby')}: general chat and music talk.`, 'the-lobby', 'The lobby');
-  step(container, guild, `**Got a page on ${brand.name}?**\nRequest the Artist role in ${room(guild, 'role-request')} with your page link. Then you can open your own custom merch shop.`, 'role-request', 'Request Artist');
+  step(
+    container,
+    guild,
+    `**Got a page on ${brand.name}?**\nRequest the Artist role in ${room(guild, 'role-request')} with your page link. Then you can open your own custom merch shop.`,
+    'role-request',
+    'Request Artist',
+  );
 
   container
     .addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small))
@@ -214,14 +245,18 @@ async function welcome(member: GuildMember, position?: number): Promise<void> {
     console.warn('[Discord Bot] No welcome channel found — run setup:welcome or set WELCOME_CHANNEL_ID');
     return;
   }
-  if (welcomed.has(member.id)) return;
-  welcomed.add(member.id);
+  const key = 'welcome:' + member.id;
+  const joined = member.joinedTimestamp ?? 0;
+  if (welcomed.has(key) || (joined && read<number>(key) === joined)) return;
+  welcomed.add(key);
   try {
-    await channel.send(await joinCardMessage(member, position));
+    await channel.send({ ...(await joinCardMessage(member, position)), nonce: (BigInt(member.id) ^ BigInt(joined)).toString(), enforceNonce: true });
+    if (joined) save(key, joined);
     console.log(`[Pulsify] Welcomed ${member.user.tag}`);
   } catch (err) {
-    welcomed.delete(member.id);
     console.error(`[Discord Bot] Failed to send welcome message for ${member.user.tag}:`, err);
+  } finally {
+    welcomed.delete(key);
   }
 }
 
@@ -246,10 +281,10 @@ export async function catchUpWelcomes(guild: Guild): Promise<void> {
   const me = guild.client.user;
   if (!channel || !channel.isTextBased()) return;
 
-  const greeted = new Set<string>();
+  const greeted = new Map<string, number>();
   let oldestCard: number | undefined;
   let before: string | undefined;
-  for (let scanned = 0; scanned < CATCH_UP_SCAN; ) {
+  for (let scanned = 0; scanned < CATCH_UP_SCAN;) {
     const batch = await channel.messages.fetch({ limit: 100, before });
     if (!batch.size) break;
     scanned += batch.size;
@@ -258,29 +293,31 @@ export async function catchUpWelcomes(guild: Guild): Promise<void> {
       const text = JSON.stringify(message.components.map((c) => c.toJSON())) + message.content;
       const ids = [...message.mentions.users.keys(), ...[...text.matchAll(/<@!?(\d+)>/g)].map((m) => m[1])];
       if (!ids.length) continue;
-      ids.forEach((id) => greeted.add(id));
+      ids.forEach((id) => greeted.set(id, Math.max(greeted.get(id) ?? 0, message.createdTimestamp)));
       oldestCard = Math.min(oldestCard ?? Infinity, message.createdTimestamp);
     }
     before = batch.lastKey();
     if (batch.size < 100) break;
   }
-  if (oldestCard === undefined) {
-    console.log('[Pulsify] Welcome catch-up: no join cards in the welcome room yet, nothing to compare against');
-    return;
-  }
+  const checkpoint = read<number>('lastOnline');
+  if (!oldestCard && !checkpoint) return; // Never flood a new guild on first install.
 
   // The full member list was loaded at start-up (and is kept current); Discord allows one full fetch every 30 seconds.
   const members = guild.members.cache;
-  const since = Math.max(oldestCard, Date.now() - CATCH_UP_DAYS * 86_400_000);
+  const since = Math.max(checkpoint ?? oldestCard!, Date.now() - CATCH_UP_DAYS * 86_400_000);
   const byJoin = [...members.values()].sort((a, b) => (a.joinedTimestamp ?? 0) - (b.joinedTimestamp ?? 0));
   const missed = byJoin
     .map((member, i) => ({ member, position: i + 1 }))
-    .filter(({ member }) => !member.user.bot && (member.joinedTimestamp ?? 0) > since && !greeted.has(member.id));
+    .filter(
+      ({ member }) => !member.user.bot && (member.joinedTimestamp ?? 0) > since && (greeted.get(member.id) ?? 0) < (member.joinedTimestamp ?? 0),
+    );
 
   if (!missed.length) {
     console.log('[Pulsify] Welcome catch-up: everyone who joined recently has a join card');
     return;
   }
-  console.log(`[Pulsify] Welcome catch-up: ${missed.length} member(s) joined while the bot was offline: ${missed.map(({ member }) => member.user.tag).join(', ')}`);
+  console.log(
+    `[Pulsify] Welcome catch-up: ${missed.length} member(s) joined while the bot was offline: ${missed.map(({ member }) => member.user.tag).join(', ')}`,
+  );
   for (const { member, position } of missed) await welcome(member, position);
 }

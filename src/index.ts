@@ -1,3 +1,8 @@
+import { applySetup } from './setup/owner.js';
+import { communityAction, helpTopics, helpSelection } from './community.js';
+import { startFeeds } from './feeds.js';
+import { flagPublicPost } from './moderation.js';
+import { claimWorker, save, serial } from './state.js';
 import { createServer } from 'node:http';
 import { Client, Events, GatewayIntentBits, MessageFlags, Partials, type Guild } from 'discord.js';
 import { config } from './config.js';
@@ -5,7 +10,7 @@ import { commandDefinitions, handleCommand } from './commands.js';
 import { catchUpWelcomes, handleMemberJoin } from './welcome.js';
 import { faqIndexReply, faqReply, matchFaq } from './faq.js';
 import { registerLogging } from './logs.js';
-import { ensurePresidentRole, syncDividers } from './role-sections.js';
+import { syncDividers } from './role-sections.js';
 import { MAIL_PREFIX, handleMailButton, handleMailModal } from './mail.js';
 import { OPEN_SHEET_BUTTON, SHEET_MODAL, UPDATE_SHEET_BUTTON, handleOpenSheet, handleSheetSubmit } from './employees.js';
 import {
@@ -20,8 +25,11 @@ import {
 } from './role-requests.js';
 import { onPartnerRolesChanged } from './partners.js';
 import { onArtistRoleChanged, startMerchSync } from './merch.js';
-import { UPDATE_MODAL, ensureUpdatesRoom, handleUpdateSubmit } from './updates.js';
+import { UPDATE_MODAL, handleUpdateSubmit } from './updates.js';
 
+const release = claimWorker();
+let initialized = false;
+let stopping = false;
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -47,10 +55,7 @@ async function loadMembers(guild: Guild): Promise<void> {
       return;
     } catch (err) {
       const wait = (err as { data?: { retry_after?: number } }).data?.retry_after;
-      if (!wait || attempt >= 3) {
-        console.error('[Discord Bot] Could not load the member list:', err);
-        return;
-      }
+      if (!wait || attempt >= 3) throw err;
       console.warn(`[Discord Bot] Member list rate limited; trying again in ${Math.ceil(wait)}s`);
       await new Promise((resolve) => setTimeout(resolve, wait * 1000 + 500));
     }
@@ -60,52 +65,66 @@ async function loadMembers(guild: Guild): Promise<void> {
 client.once(Events.ClientReady, async (c) => {
   console.log(`[Discord Bot] Logged in as ${c.user.tag}`);
   const guild = c.guilds.cache.get(config.guildId);
-  if (!guild) {
-    const servers = c.guilds.cache.map((g) => `${g.name} (${g.id})`).join(', ') || 'none';
-    console.warn(`[Discord Bot] Not in guild ${config.guildId} — invite the bot first, or check GUILD_ID. ${c.user.tag} is in: ${servers}`);
-    return;
-  }
-  // The whole member list, once: welcome catch-up, partner cards, role sections and merch tags read it from the cache.
-  // Discord allows one full fetch every 30 seconds, so a quick restart may have to wait for it.
-  await loadMembers(guild);
+  if (!guild) return shutdown(1, 'Configured server is unavailable');
   try {
+    await loadMembers(guild);
     await guild.commands.set(commandDefinitions);
-    console.log(`[Discord Bot] Registered ${commandDefinitions.length} slash commands in ${guild.name}`);
+    console.log('[Pulsify] Commands registered:', commandDefinitions.length);
+    initialized = true;
+    startFeeds(guild);
+    await catchUpWelcomes(guild).catch(() => console.warn('[Pulsify] Welcome catch-up unavailable'));
+    const checkpoint = () => {
+      if (ready()) save('lastOnline', Date.now());
+    };
+    checkpoint();
+    setInterval(checkpoint, 60_000).unref();
+    await startMerchSync(c);
   } catch (err) {
-    console.error('[Discord Bot] Failed to register commands:', err);
+    console.error('[Pulsify] Startup failed:', err instanceof Error ? err.message : 'unknown error');
+    shutdown(1, 'Startup incomplete');
   }
-  await ensurePresidentRole(guild).catch((err) => console.error('[Discord Bot] Could not create the President role:', err));
-  // #site-updates, where /update posts.
-  await ensureUpdatesRoom(guild).catch((err) => console.error('[Discord Bot] Could not build #site-updates:', err));
-  // Artist shops on merch.pulsify.world, mirrored into #merch-shops.
-  startMerchSync(c).catch((err) => console.error('[Discord Bot] Merch sync failed to start:', err));
-  // Greet anyone who joined while the bot was offline.
-  await catchUpWelcomes(guild).catch((err) => console.error('[Discord Bot] Welcome catch-up failed:', err));
 });
 
 client.on(Events.GuildMemberAdd, (member) => {
-  handleMemberJoin(member).catch((err) => console.error('[Discord Bot] Member join error:', err));
+  handleMemberJoin(member).catch((err) => console.error('[Discord Bot] Member join error:', err instanceof Error ? err.name : 'unknown error'));
 });
 
 // Keep each member's section dividers in step with their roles.
 client.on(Events.GuildMemberUpdate, (before, after) => {
   if (after.guild.id !== config.guildId || before.roles.cache.equals(after.roles.cache)) return;
-  syncDividers(after).catch((err) => console.error('[Discord Bot] Role section sync failed:', err));
+  serial('roles:' + after.id, () => syncDividers(after)).catch((err) =>
+    console.error('[Discord Bot] Role section sync failed:', err instanceof Error ? err.name : 'unknown error'),
+  );
   // Business roles, the partner tag and the gallery cards stay in step.
-  if (!before.partial) onPartnerRolesChanged(before, after).catch((err: unknown) => console.error('[Discord Bot] Partner role sync failed:', err));
+  if (!before.partial)
+    serial('roles:' + after.id, () => onPartnerRolesChanged(before, after)).catch((err: unknown) =>
+      console.error('[Discord Bot] Partner role sync failed:', err instanceof Error ? err.name : 'unknown error'),
+    );
   // Merch posts are tagged only while the artist holds the Artist role.
-  if (!before.partial) onArtistRoleChanged(before, after).catch((err: unknown) => console.error('[Discord Bot] Merch tag sync failed:', err));
+  if (!before.partial)
+    onArtistRoleChanged(before, after).catch((err: unknown) =>
+      console.error('[Discord Bot] Merch tag sync failed:', err instanceof Error ? err.name : 'unknown error'),
+    );
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  if (interaction.guildId !== config.guildId || !interaction.inCachedGuild() || stopping) return;
+  if (!initialized) {
+    if (interaction.isRepliable())
+      await interaction.reply({ content: 'Pulsify is starting up. Try again shortly.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    return;
+  }
   try {
     if (interaction.isButton()) {
+      if (interaction.customId.startsWith('setup:')) return await applySetup(interaction);
+      if (interaction.customId.startsWith('guide:')) return await communityAction(interaction, interaction.customId.slice(6));
       if (interaction.customId === OPEN_SHEET_BUTTON || interaction.customId === UPDATE_SHEET_BUTTON) return await handleOpenSheet(interaction);
       if (interaction.customId.startsWith(REVIEW_PREFIX)) return await handleReviewButton(interaction);
       if (interaction.customId.startsWith(MAIL_PREFIX)) return await handleMailButton(interaction);
       return await interaction.reply({ content: "That button isn't active any more.", flags: MessageFlags.Ephemeral });
     }
     if (interaction.isStringSelectMenu()) {
+      if (interaction.customId === helpTopics) return await helpSelection(interaction);
       if (interaction.customId === GENRE_SELECT) return await handleGenreSelect(interaction);
       if (interaction.customId === REQUEST_SELECT) return await handleRequestSelect(interaction);
       return await interaction.reply({ content: "That menu isn't active any more.", flags: MessageFlags.Ephemeral });
@@ -118,8 +137,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return await interaction.reply({ content: "That form isn't active any more.", flags: MessageFlags.Ephemeral });
     }
   } catch (err) {
-    console.error('[Discord Bot] Interaction failed:', err);
-    if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
+    console.error('[Discord Bot] Interaction failed:', err instanceof Error ? err.name : 'unknown error');
+    if (interaction.isRepliable() && interaction.deferred && !interaction.replied) {
+      const content = 'Could not finish that action. Please check its status before trying again.';
+      if (interaction.isButton() && interaction.customId.startsWith(REVIEW_PREFIX))
+        await interaction.followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
+      else await interaction.editReply({ content }).catch(() => {});
+    } else if (interaction.isRepliable() && !interaction.replied) {
       await interaction.reply({ content: 'Something went wrong. Please try again in a moment.', flags: MessageFlags.Ephemeral }).catch(() => {});
     }
     return;
@@ -128,7 +152,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   try {
     await handleCommand(interaction);
   } catch (err) {
-    console.error(`[Discord Bot] /${interaction.commandName} failed:`, err);
+    console.error(`[Discord Bot] /${interaction.commandName} failed:`, err instanceof Error ? err.name : 'unknown error');
     const content = 'Something went wrong — please try again in a moment.';
     try {
       if (interaction.deferred || interaction.replied) await interaction.editReply(content);
@@ -139,9 +163,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
+client.on(Events.MessageUpdate, (_before, after) => {
+  if (!after.partial) void flagPublicPost(after, true).catch(() => console.warn('[Pulsify] Could not submit edited message for review'));
+});
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || message.guildId !== config.guildId || !client.user) return;
 
+  void flagPublicPost(message).catch(() => console.warn('[Pulsify] Could not submit message for review'));
   const mentioned = message.mentions.users.has(client.user.id);
   const inSupportChannel = config.supportChannelId === message.channelId;
   if (!mentioned && !inSupportChannel) return;
@@ -159,16 +187,33 @@ client.on(Events.MessageCreate, async (message) => {
   try {
     await message.reply({ ...(entry ? faqReply(entry, message.guild) : faqIndexReply(message.guild)), allowedMentions: { repliedUser: false } });
   } catch (err) {
-    console.error('[Discord Bot] Support reply failed:', err);
+    console.error('[Discord Bot] Support reply failed:', err instanceof Error ? err.name : 'unknown error');
   }
 });
 
-process.on('unhandledRejection', (err) => console.error('[Discord Bot] Unhandled rejection:', err));
+process.on('unhandledRejection', (err) => console.error('[Discord Bot] Unhandled rejection:', err instanceof Error ? err.name : 'unknown error'));
 
-// Health check so the host (Railway/Replit) sees the process as alive.
-createServer((_req, res) => res.writeHead(200).end('ok')).listen(config.port, () =>
-  console.log(`[Discord Bot] Health check on :${config.port}`),
-);
+function ready() {
+  return initialized && !stopping && client.isReady() && !!client.guilds.cache.get(config.guildId)?.available;
+}
+const server = createServer((req, res) => {
+  if (req.url === '/live') return res.writeHead(200).end('alive');
+  if (req.url !== '/' && req.url !== '/ready') return res.writeHead(404).end();
+  return ready() ? res.writeHead(200).end('ready') : res.writeHead(503).end('unavailable');
+}).listen(config.port);
+
+function shutdown(code: number, reason: string) {
+  if (stopping) return;
+  stopping = true;
+  console.log('[Pulsify]', reason);
+  server.close();
+  setTimeout(() => process.exit(code), 9000).unref();
+  void client.destroy().finally(() => process.exit(code));
+}
+process.once('exit', release);
+process.once('SIGINT', () => shutdown(0, 'Stopping'));
+process.once('SIGTERM', () => shutdown(0, 'Stopping'));
+client.on(Events.Error, (err) => console.error('[Discord]', err.message));
 
 client.login(config.token).catch((err) => {
   const hint = /disallowed intents/i.test(err.message)

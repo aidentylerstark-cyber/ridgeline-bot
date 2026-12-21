@@ -1,3 +1,4 @@
+import { privateRoom, publicLogSource } from './access.js';
 import {
   AttachmentBuilder,
   AuditLogEvent,
@@ -21,7 +22,7 @@ import {
   type User,
 } from 'discord.js';
 import { config } from './config.js';
-import { findRoom, slugOf } from './rooms.js';
+
 import { isDivider } from './role-sections.js';
 import { cardFromEmbed, cardMessage } from './cards.js';
 
@@ -118,13 +119,13 @@ const CHANNEL_TYPE: Partial<Record<ChannelType, string>> = {
 // ─── posting and audit log ───────────────────────────────────────────────────
 
 async function post(guild: Guild, room: LogRoom, embed: EmbedBuilder, files: AttachmentBuilder[] = []): Promise<void> {
-  const channel = findRoom(guild, room);
+  const channel = privateRoom(guild, room);
   if (!channel?.isSendable()) return;
   try {
     // Built with EmbedBuilder for convenience, sent in Pulsify's card style.
     await channel.send(cardMessage(cardFromEmbed(embed), files));
   } catch (err) {
-    console.error(`[Discord Bot] Couldn't write to #${room}:`, err);
+    console.error(`[Discord Bot] Couldn't write to #${room}:`, err instanceof Error ? err.name : 'unknown error');
   }
 }
 
@@ -165,14 +166,14 @@ async function recentAudit(
 /** "By" and "Reason" fields from an audit-log entry. */
 function byFields(entry: GuildAuditLogsEntry | undefined, fallback = '*not recorded*'): Field[] {
   return [
-    { name: 'By', value: entry?.executor ? short(entry.executor as User) : fallback, inline: true },
+    { name: 'Possible actor', value: entry?.executor ? short(entry.executor as User) : fallback, inline: true },
     { name: 'Reason', value: entry?.reason ? clip(entry.reason, 500) : '*none given*', inline: true },
   ];
 }
 
 // Pulsify Mail conversations open and close all day; their rooms start with ✉️ and stay out of the server log.
-const isMailRoom = (name: string) => name.startsWith('✉️');
-const isLogRoom = (name: string) => (Object.values(LOG_ROOMS) as string[]).includes(slugOf(name));
+const isMailRoom = (name: string) => name.startsWith('✉');
+
 
 // ─── invite tracking (which invite each member joined with) ──────────────────
 
@@ -188,15 +189,18 @@ async function snapshotInvites(guild: Guild): Promise<void> {
 }
 
 async function inviteUsed(guild: Guild): Promise<string> {
-  const before = inviteUses.get(guild.id) ?? new Map();
+  const before = inviteUses.get(guild.id);
   try {
     const now = await guild.invites.fetch();
     inviteUses.set(guild.id, new Map(now.map((i) => [i.code, { uses: i.uses ?? 0, inviter: i.inviter }])));
-    const used = now.find((i) => (i.uses ?? 0) > (before.get(i.code)?.uses ?? 0));
-    if (used) return `\`${used.code}\` by ${short(used.inviter)} · ${used.uses} uses${used.channel ? ` · to #${used.channel.name}` : ''}`;
+    if (!before) return 'Unknown (no invite baseline)';
+    const changed = now.filter((i) => (i.uses ?? 0) > (before.get(i.code)?.uses ?? 0));
+    if (changed.size > 1) return "Unknown (multiple invite changes)";
+    const used = changed.first();
+    if (used) return `Possible invite: \`${used.code}\` by ${short(used.inviter)} · ${used.uses} uses${used.channel ? ` · to #${used.channel.name}` : ''}`;
     // A one-use invite that just ran out disappears instead of counting up.
     const gone = [...before.keys()].find((code) => !now.has(code));
-    if (gone) return `\`${gone}\` by ${short(before.get(gone)?.inviter)} (now used up)`;
+    if (gone) return `Possible invite: \`${gone}\` by ${short(before.get(gone)?.inviter)} (now used up)`;
     if (guild.vanityURLCode) return `Vanity link \`${guild.vanityURLCode}\` or Server Discovery`;
     return 'Unknown (Server Discovery, or an invite made while the bot was offline)';
   } catch {
@@ -368,7 +372,7 @@ export function registerLogging(client: Client): void {
 
   client.on(Events.MessageDelete, async (message) => {
     if (!inGuild(message.guild) || message.author?.bot || message.webhookId) return;
-    if ('name' in message.channel && isLogRoom(message.channel.name)) return;
+    if (!publicLogSource(message.guild, message.channelId)) return;
     // Discord only records deletions made by someone other than the author.
     // Without the author there's nothing to match the entry against, so any delete in the room would do: don't guess.
     const entry = message.author
@@ -389,7 +393,7 @@ export function registerLogging(client: Client): void {
   });
 
   client.on(Events.MessageBulkDelete, async (messages, channel) => {
-    if (!inGuild(channel.guild) || isLogRoom(channel.name)) return;
+    if (!inGuild(channel.guild) || !publicLogSource(channel.guild, channel.id)) return;
     const entry = await recentAudit(channel.guild, AuditLogEvent.MessageBulkDelete, channel.id);
     const sorted = [...messages.values()].map((m) => m as Message | PartialMessage).sort((a, b) => (a.createdTimestamp ?? 0) - (b.createdTimestamp ?? 0));
     const text = `Bulk delete in #${channel.name} (${channel.id}), ${messages.size} messages\n\n${sorted.map(messageLine).join('\n')}\n`;
@@ -413,7 +417,7 @@ export function registerLogging(client: Client): void {
     if (!inGuild(after.guild) || after.author?.bot || after.webhookId || before.content === after.content) return;
     // An old message's update (a pin, an embed unfurling) looks like a change when its text wasn't kept: only log real, fresh edits.
     if (before.partial && !(after.editedTimestamp && Date.now() - after.editedTimestamp < 60_000)) return;
-    if ('name' in after.channel && isLogRoom(after.channel.name)) return;
+    if (!publicLogSource(after.guild, after.channelId)) return;
     await post(after.guild, LOG_ROOMS.message, new EmbedBuilder()
       .setColor(COLORS.edit)
       .setAuthor({ name: `Message edited · ${after.author?.username ?? 'unknown'}`, iconURL: after.author?.displayAvatarURL() })
@@ -447,13 +451,13 @@ export function registerLogging(client: Client): void {
   ];
 
   client.on(Events.ChannelCreate, async (channel) => {
-    if (!inGuild(channel.guild) || isMailRoom(channel.name)) return;
+    if (!inGuild(channel.guild) || isMailRoom(channel.name) || !channel.permissionsFor(channel.guild.roles.everyone)?.has('ViewChannel')) return;
     const entry = await recentAudit(channel.guild, AuditLogEvent.ChannelCreate, channel.id);
     await serverPost(channel.guild, `Room created · #${channel.name}`, COLORS.join, [{ name: 'Room', value: `${channel}` }, ...describeChannel(channel)], entry, `Room ID ${channel.id}`);
   });
 
   client.on(Events.ChannelDelete, async (channel) => {
-    if (channel.isDMBased() || !inGuild(channel.guild) || isMailRoom(channel.name)) return;
+    if (channel.isDMBased() || !inGuild(channel.guild) || isMailRoom(channel.name) || !channel.permissionsFor(channel.guild.roles.everyone)?.has('ViewChannel')) return;
     const entry = await recentAudit(channel.guild, AuditLogEvent.ChannelDelete, channel.id);
     await serverPost(channel.guild, `Room deleted · #${channel.name}`, COLORS.leave, [
       ...describeChannel(channel),
@@ -462,7 +466,7 @@ export function registerLogging(client: Client): void {
   });
 
   client.on(Events.ChannelUpdate, async (before, after) => {
-    if (after.isDMBased() || before.isDMBased() || !inGuild(after.guild) || isMailRoom(after.name)) return;
+    if (after.isDMBased() || before.isDMBased() || !inGuild(after.guild) || isMailRoom(after.name) || !after.permissionsFor(after.guild.roles.everyone)?.has('ViewChannel') || !before.permissionsFor(after.guild.roles.everyone)?.has('ViewChannel')) return;
     const changes: Field[] = [];
     if (before.name !== after.name) changes.push({ name: 'Name', value: `\`${before.name}\` → \`${after.name}\`` });
     if ('topic' in before && 'topic' in after && before.topic !== after.topic) {
@@ -486,7 +490,7 @@ export function registerLogging(client: Client): void {
   // Threads ──────────────────────────────────────────────────────────────────
 
   client.on(Events.ThreadCreate, async (thread, newlyCreated) => {
-    if (!newlyCreated || !inGuild(thread.guild)) return;
+    if (!newlyCreated || !inGuild(thread.guild) || !publicLogSource(thread.guild, thread.parentId ?? "")) return;
     const owner = thread.ownerId ? await client.users.fetch(thread.ownerId).catch(() => null) : null;
     await serverPost(thread.guild, `Thread opened · ${thread.name}`, COLORS.join, [
       { name: 'Thread', value: `${thread}`, inline: true },
@@ -497,7 +501,7 @@ export function registerLogging(client: Client): void {
   });
 
   client.on(Events.ThreadDelete, async (thread) => {
-    if (!inGuild(thread.guild)) return;
+    if (!inGuild(thread.guild) || !publicLogSource(thread.guild, thread.parentId ?? "")) return;
     const entry = await recentAudit(thread.guild, AuditLogEvent.ThreadDelete, thread.id);
     await serverPost(thread.guild, `Thread deleted · ${thread.name}`, COLORS.leave, [
       { name: 'In', value: roomRef(thread.parent), inline: true },
@@ -506,7 +510,7 @@ export function registerLogging(client: Client): void {
   });
 
   client.on(Events.ThreadUpdate, async (before, after) => {
-    if (!inGuild(after.guild)) return;
+    if (!inGuild(after.guild) || !publicLogSource(after.guild, after.parentId ?? "")) return;
     const changes: Field[] = [];
     if (before.name !== after.name) changes.push({ name: 'Name', value: `${before.name} → ${after.name}` });
     if (before.archived !== after.archived) changes.push({ name: 'Archived', value: `${yesNo(Boolean(before.archived))} → ${yesNo(Boolean(after.archived))}`, inline: true });

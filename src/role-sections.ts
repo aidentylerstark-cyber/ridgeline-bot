@@ -1,7 +1,8 @@
-import { PermissionFlagsBits, type Guild, type GuildMember, type Role } from 'discord.js';
+import { assignable, roleFor } from './access.js';
+import { type Guild, type GuildMember, type Role } from 'discord.js';
 import { GENRES } from './role-requests.js';
 import { PARTNER_ROLE, listPartners } from './partners.js';
-import { LEADERSHIP_ROLES, PRESIDENT_ROLE, brand } from './config.js';
+import { LEADERSHIP_ROLES } from './config.js';
 
 /**
  * The role list, top to bottom, split into sections by divider roles.
@@ -34,7 +35,7 @@ export async function syncDividers(member: GuildMember): Promise<void> {
   const toAdd: Role[] = [];
   const toRemove: Role[] = [];
   for (const section of ROLE_SECTIONS) {
-    const divider = member.guild.roles.cache.find((r) => r.name === section.divider);
+    const divider = assignable(member.guild, section.divider);
     if (!divider) continue;
     const names = sectionRoles(section, member.guild);
     const inSection = member.roles.cache.some((r) => names.includes(r.name));
@@ -43,8 +44,8 @@ export async function syncDividers(member: GuildMember): Promise<void> {
     if (!inSection && has) toRemove.push(divider);
   }
   try {
-    if (toAdd.length) await member.roles.add(toAdd, 'Role sections');
-    if (toRemove.length) await member.roles.remove(toRemove, 'Role sections');
+    for (const role of toAdd) await member.roles.add(role, 'Role sections');
+    for (const role of toRemove) await member.roles.remove(role, 'Role sections');
   } catch (err) {
     console.error(`[Discord Bot] Couldn't sync role sections for ${member.user.username}:`, err);
   }
@@ -57,11 +58,18 @@ export async function arrangeRoles(guild: Guild): Promise<void> {
   const ordered: Role[] = [];
   for (const section of ROLE_SECTIONS) {
     let divider = guild.roles.cache.find((r) => r.name === section.divider);
-    divider ??= await guild.roles.create({ name: section.divider, permissions: [], hoist: false, mentionable: false, reason: 'Role section divider' });
+    divider ??= await guild.roles.create({
+      name: section.divider,
+      permissions: [],
+      hoist: false,
+      mentionable: false,
+      reason: 'Role section divider',
+    });
+    if (!divider.editable || divider.permissions.bitfield !== 0n) throw new Error('Check divider role ' + section.divider);
     ordered.push(divider);
     for (const name of sectionRoles(section, guild)) {
-      const role = guild.roles.cache.find((r) => r.name === name);
-      if (role) ordered.push(role);
+      const role = roleFor(guild, name);
+      if (role?.editable && role.permissions.bitfield === 0n && !ordered.includes(role)) ordered.push(role);
     }
   }
   // New roles are created tied at position 1, which leaves the bot's position number too low to place roles above it.
@@ -73,30 +81,7 @@ export async function arrangeRoles(guild: Guild): Promise<void> {
 
   // Count up from the bottom (position 1, just above @everyone); the bot's own role stays above them all.
   if (me.roles.highest.position <= ordered.length) {
-    throw new Error(`the bot's role must sit above all ${ordered.length} section roles — drag it to the top in Server Settings → Roles`);
+    throw new Error(`the bot's role must sit above all ${ordered.length} section roles — check editable role placement in Server Settings → Roles`);
   }
   await guild.roles.setPositions(ordered.map((role, i) => ({ role: role.id, position: ordered.length - i })));
-}
-
-/**
- * The President of Pulsify role: created if missing, Administrator like the CEO and COO, and placed directly
- * under the COO. The CEO or COO hands it out in Server Settings. The running bot does this on start-up.
- */
-export async function ensurePresidentRole(guild: Guild): Promise<Role> {
-  const existing = guild.roles.cache.find((r) => r.name === PRESIDENT_ROLE);
-  if (existing) return existing;
-  const role = await guild.roles.create({
-    name: PRESIDENT_ROLE,
-    colors: { primaryColor: brand.color },
-    hoist: true,
-    permissions: [PermissionFlagsBits.Administrator],
-    reason: 'Pulsify leadership',
-  });
-  console.log(`[Pulsify] Created role ${PRESIDENT_ROLE}`);
-  // Roles between here and the COO move down one, so this lands right beneath it.
-  const coo = guild.roles.cache.find((r) => r.name === 'COO');
-  if (coo && coo.position > 1) {
-    await role.setPosition(coo.position - 1).catch((err) => console.warn(`[Discord Bot] Couldn't move ${PRESIDENT_ROLE} under COO: ${err.message}`));
-  }
-  return role;
 }

@@ -1,9 +1,11 @@
+import { assignable, roleFor } from './access.js';
+import { download } from './download.js';
+import { read, save } from './state.js';
 import {
   AttachmentBuilder,
   ChannelType,
   ComponentType,
   ContainerBuilder,
-  OverwriteType,
   PermissionFlagsBits,
   type Guild,
   ThreadAutoArchiveDuration,
@@ -38,7 +40,11 @@ const TOPIC_BUSINESS = /^Private line between (.+?) and Pulsify leadership/;
 
 /** `vanilla-unicorn` from "Vanilla Unicorn, LLC". */
 export function businessSlug(business: string): string {
-  const slug = business.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  const slug = business
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
   return slug || 'partner';
 }
 
@@ -50,7 +56,13 @@ export interface Partner {
 /** Every verified business, one per partner room, A to Z. */
 export function listPartners(guild: Guild): Partner[] {
   return guild.channels.cache
-    .filter((c): c is TextChannel => c.type === ChannelType.GuildText && Boolean(c.topic?.includes('[partner:')))
+    .filter(
+      (c): c is TextChannel =>
+        c.type === ChannelType.GuildText &&
+        c.parentId === findCategory(guild, PARTNER_CATEGORY)?.id &&
+        !!c.topic?.match(TOPIC_BUSINESS) &&
+        /\[partner:\d+\]$/.test(c.topic),
+    )
     .map((room) => ({ room, business: room.topic?.match(TOPIC_BUSINESS)?.[1] ?? room.name }))
     .sort((a, b) => a.business.localeCompare(b.business));
 }
@@ -60,7 +72,43 @@ export function findPartner(guild: Guild, business: string): Partner | undefined
   return listPartners(guild).find((p) => businessSlug(p.business) === businessSlug(business));
 }
 
-export const businessRoleOf = (partner: Partner): Role | undefined => partner.room.guild.roles.cache.find((r) => r.name === partner.business);
+// Only a bot-created mapping or a reviewed legacy mapping may confer room access.
+export function businessRoleOf(partner: Partner): Role | undefined {
+  const { room, business } = partner;
+  const id = process.env['PARTNER_ROLE_' + room.id] || read<string>('partner:room:' + room.id);
+  const role = id ? room.guild.roles.cache.get(id) : undefined;
+  if (
+    !role ||
+    role.name !== business ||
+    role.managed ||
+    !role.editable ||
+    role.permissions.bitfield !== 0n ||
+    reserved(business) ||
+    !room.permissionOverwrites.cache.get(role.id)?.allow.has(PermissionFlagsBits.ViewChannel)
+  )
+    return;
+  return role;
+}
+
+function reserved(name: string) {
+  return (
+    [...LEADERSHIP_ROLES, 'GTA:W Staff', 'Moderator', 'Pulsify Employee', PARTNER_ROLE, 'Artist', 'Listener', '@everyone'].some(
+      (n) => businessSlug(n) === businessSlug(name),
+    ) || /[━<>\[\]]| and Pulsify leadership/i.test(name)
+  );
+}
+
+export function validateBusiness(guild: Guild, business: string) {
+  if (!business.trim() || reserved(business) || !/[a-z0-9]/i.test(business)) throw new Error('Reserved business name');
+  const partner = findPartner(guild, business);
+  if (partner) {
+    if (partner.business !== business || !businessRoleOf(partner)) throw new Error('Check existing partner binding');
+    return;
+  }
+  const pending = read<string>('partner:new:' + businessSlug(business));
+  if (guild.roles.cache.some((r) => businessSlug(r.name) === businessSlug(business) && r.id !== pending))
+    throw new Error('A different role already uses this business name');
+}
 
 /** The partners a member belongs to, by business role. */
 export function partnersOfMember(member: GuildMember): Partner[] {
@@ -75,7 +123,7 @@ export function representatives(partner: Partner): string[] {
   return [...(businessRoleOf(partner)?.members.keys() ?? [])];
 }
 
-const leadersOf = (guild: Guild) => LEADERSHIP_ROLES.map((name) => guild.roles.cache.find((r) => r.name === name)).filter((r) => r !== undefined);
+const leadersOf = (guild: Guild) => LEADERSHIP_ROLES.map((name) => roleFor(guild, name)).filter((r) => r !== undefined);
 
 /** Who sees a partner room: the business role, leadership (CEO, COO, President), and the bot. Nobody else. */
 function roomOverwrites(guild: Guild, role: Role): OverwriteResolvable[] {
@@ -90,27 +138,34 @@ function roomOverwrites(guild: Guild, role: Role): OverwriteResolvable[] {
 }
 
 async function ensureBusinessRole(guild: Guild, business: string): Promise<Role> {
-  const existing = guild.roles.cache.find((r) => r.name === business);
-  if (existing) return existing;
-  const role = await guild.roles.create({ name: business, permissions: [], hoist: false, mentionable: false, reason: `${PARTNER_ROLE}: ${business}` });
+  validateBusiness(guild, business);
+  const key = 'partner:new:' + businessSlug(business);
+  const pending = read<string>(key);
+  const existing = pending && guild.roles.cache.get(pending);
+  if (existing && existing.name === business && existing.editable && !existing.managed && !existing.permissions.bitfield) return existing;
+  const role = await guild.roles.create({
+    name: business,
+    permissions: [],
+    hoist: false,
+    mentionable: false,
+    reason: `${PARTNER_ROLE}: ${business}`,
+  });
+  save(key, role.id);
   console.log(`[Pulsify] Created business role ${business}`);
   return role;
 }
 
-/**
- * Bring a partner in line: its business role exists, anyone given access to the room one by one (the older way)
- * holds the role instead, and the room is shared with the role, the CEO, the COO and the President only.
- */
 export async function syncPartner(partner: Partner): Promise<Role> {
-  const guild = partner.room.guild;
-  const role = await ensureBusinessRole(guild, partner.business);
-  const bot = guild.client.user.id;
-  for (const o of partner.room.permissionOverwrites.cache.values()) {
-    if (o.type !== OverwriteType.Member || o.id === bot) continue;
-    const member = await guild.members.fetch(o.id).catch(() => undefined);
-    if (member && !member.roles.cache.has(role.id)) await member.roles.add(role, `Partner room access → ${partner.business} role`);
-  }
-  await partner.room.permissionOverwrites.set(roomOverwrites(guild, role), `${partner.business}: access by business role`);
+  const role = businessRoleOf(partner);
+  const allowed = new Set([partner.room.guild.client.user.id, role?.id, ...leadersOf(partner.room.guild).map((r) => r.id)]);
+  const rules = partner.room.permissionOverwrites.cache;
+  if (
+    !rules.get(partner.room.guild.id)?.deny.has(PermissionFlagsBits.ViewChannel) ||
+    rules.some((o) => o.allow.has(PermissionFlagsBits.ViewChannel) && !allowed.has(o.id))
+  )
+    throw new Error('Review partner permissions');
+  if (!role) throw new Error('Review the partner room and role IDs before granting access');
+  // Individual overrides may explicitly deny access. Never turn them into role grants.
   return role;
 }
 
@@ -153,6 +208,7 @@ export async function openPartnerRoom(
   logo?: Logo,
 ): Promise<{ partner: Partner; created: boolean }> {
   const guild = member.guild;
+  validateBusiness(guild, business);
   const existing = findPartner(guild, business);
   if (existing) {
     await joinPartner(existing, member, approvedBy, details);
@@ -160,18 +216,24 @@ export async function openPartnerRoom(
   }
 
   const role = await ensureBusinessRole(guild, business);
-  await member.roles.add(role, `${PARTNER_ROLE} approved by ${approvedBy.user.username}`);
   const category = await ensurePartnerCategory(guild);
   const room = await guild.channels.create({
     name: `${ROOM_EMOJI}${ARROW}${businessSlug(business)}`,
     type: ChannelType.GuildText,
     parent: category.id,
-    topic: `Private line between ${business} and Pulsify leadership (CEO, COO and President): deals, ad spots, placements, merch and events. ${tagOf(member.id)}`.slice(0, 1024),
+    topic:
+      `Private line between ${business} and Pulsify leadership (CEO, COO and President): deals, ad spots, placements, merch and events. ${tagOf(member.id)}`.slice(
+        0,
+        1024,
+      ),
     permissionOverwrites: roomOverwrites(guild, role),
     reason: `${PARTNER_ROLE} approved by ${approvedBy.user.username}`,
   });
+  save('partner:room:' + room.id, role.id);
+  save('partner:new:' + businessSlug(business), null);
+  await member.roles.add(role, `${PARTNER_ROLE} approved by ${approvedBy.user.username}`);
   console.log(`[Pulsify] Opened partner room #${room.name} for ${member.user.username}`);
-  await organizePartners(guild);
+  // Reordering unrelated roles is an explicit setup operation.
 
   const leaders = leadersOf(guild);
   await room.send({
@@ -182,7 +244,7 @@ export async function openPartnerRoom(
         title: `Welcome, ${business}`,
         description:
           `${member}, ${business} is now a **Verified Business Partner** of ${brand.name}. ` +
-          `This room is private: only ${role} and ${new Intl.ListFormat('en', { type: 'conjunction' }).format(leaders.map((r) => `<@&${r.id}>`)) || 'the CEO, COO and President'} can see it.\n\n` +
+          `This room is visible to server administrators, ${role} and ${new Intl.ListFormat('en', { type: 'conjunction' }).format(leaders.map((r) => `<@&${r.id}>`)) || 'the CEO, COO and President'}.\n\n` +
           'Use it for anything between your business and Pulsify: ads on the Pulsify stream, front-page placements, artist bookings, merch and events. ' +
           `Your business is now on show in ${findRoom(guild, GALLERY_ROOM) ?? `#${GALLERY_ROOM}`}. ` +
           `More of your people can request **Partner Employee** in ${findRoom(guild, 'role-request') ?? '#role-request'} to join this room.`,
@@ -207,6 +269,7 @@ export async function openPartnerRoom(
 /** Add another of a partner's people: give them its role, announce them in its room, and add them to its card. */
 export async function joinPartner(partner: Partner, member: GuildMember, approvedBy: GuildMember, position: string): Promise<void> {
   const role = await syncPartner(partner);
+  if (partner.room.permissionOverwrites.cache.get(member.id)?.deny.has(PermissionFlagsBits.ViewChannel)) throw new Error('Individual access denied');
   await member.roles.add(role, `${PARTNER_ROLE} (${partner.business}) approved by ${approvedBy.user.username}`);
   await partner.room.send({
     ...cardMessage({
@@ -232,7 +295,11 @@ export async function leavePartner(member: GuildMember): Promise<void> {
   for (const partner of partnersOfMember(member)) {
     await member.roles.remove(businessRoleOf(partner)!, `No longer a ${PARTNER_ROLE}`);
     await partner.room.send({
-      ...cardMessage({ color: 0x8a8f98, description: `${member} no longer represents **${partner.business}** and has left this room.`, timestamp: true }),
+      ...cardMessage({
+        color: 0x8a8f98,
+        description: `${member} no longer represents **${partner.business}** and has left this room.`,
+        timestamp: true,
+      }),
       allowedMentions: { parse: [] },
     });
     console.log(`[Pulsify] ${member.user.username} left partner ${partner.business}`);
@@ -245,7 +312,7 @@ export async function leavePartner(member: GuildMember): Promise<void> {
  */
 export async function onPartnerRolesChanged(before: GuildMember, after: GuildMember): Promise<void> {
   const guild = after.guild;
-  const tag = guild.roles.cache.find((r) => r.name === PARTNER_ROLE);
+  const tag = assignable(guild, PARTNER_ROLE);
   const hadTag = Boolean(tag && before.roles.cache.has(tag.id));
   const hasTag = Boolean(tag && after.roles.cache.has(tag.id));
   if (hadTag && !hasTag) await leavePartner(after);
@@ -273,8 +340,7 @@ export const LOGO_NAME = 'partner-logo';
 export async function logoFromComponents(components: unknown): Promise<Logo | undefined> {
   const url = JSON.stringify(components).match(new RegExp(`"url":"([^"]*/(${LOGO_NAME}\\.[a-z0-9]+)\\?[^"]*)"`, 'i'));
   if (!url) return undefined;
-  const res = await fetch(url[1]).catch(() => undefined);
-  return res?.ok ? { data: Buffer.from(await res.arrayBuffer()), name: url[2] } : undefined;
+  return { data: await download(url[1]), name: url[2] };
 }
 
 const galleryOf = (guild: Guild) => {
@@ -282,7 +348,7 @@ const galleryOf = (guild: Guild) => {
   return room?.type === ChannelType.GuildForum ? room : undefined;
 };
 const REPS_LABEL = '**Represented by:** ';
-const repsLine = (ids: string[]) => `${REPS_LABEL}${ids.map((id) => `<@${id}>`).join(', ')}`;
+const repsLine = (ids: string[]) => REPS_LABEL + (ids.map((id) => '<@' + id + '>').join(', ') || 'No current representatives');
 export const GALLERY_INTRO_TITLE = 'About our verified partners';
 
 /** Every post in the gallery forum, open or archived (quiet posts archive themselves but stay listed). */
@@ -307,11 +373,11 @@ export async function findShowcase(gallery: ForumChannel, business: string) {
 }
 
 /** Post (or replace) the business's post in the #verified-partners forum: its logo is the gallery tile. */
-export async function showcasePartner(partner: Partner, details: string, logo?: Logo, since = new Date()): Promise<void> {
+export async function showcasePartner(partner: Partner, _details: string, logo?: Logo, since = new Date()): Promise<void> {
   const gallery = galleryOf(partner.room.guild);
-  if (!gallery) return console.warn('[Pulsify] No #verified-partners forum; run setup:partners');
+  if (!gallery) throw new Error('Run setup:partners to provision gallery');
   const business = partner.business;
-  await (await findShowcase(gallery, business))?.thread.delete('Replaced with a new card').catch(() => {});
+  if (await findShowcase(gallery, business)) return refreshShowcase(partner);
   const files = logo ? [new AttachmentBuilder(logo.data, { name: logo.name })] : [iconFile()];
   const thread = await gallery.threads.create({
     name: business.slice(0, 100),
@@ -321,11 +387,17 @@ export async function showcasePartner(partner: Partner, details: string, logo?: 
         color: PARTNER_COLOR,
         eyebrow: `🤝 ${PARTNER_ROLE}`,
         title: business,
-        description: details,
+        description: 'Verified by Pulsify leadership.',
         thumbnail: logo ? undefined : ICON_URL,
         image: logo ? `attachment://${logo.name}` : undefined,
         fields: [
-          { name: 'Represented by', value: representatives(partner).map((id) => `<@${id}>`).join(', '), inline: true },
+          {
+            name: 'Represented by',
+            value: representatives(partner)
+              .map((id) => `<@${id}>`)
+              .join(', '),
+            inline: true,
+          },
           { name: 'Partner since', value: `<t:${Math.floor(since.getTime() / 1000)}:D>`, inline: true },
         ],
         footer: `${brand.name} · Verified Business Partner`,
@@ -338,17 +410,14 @@ export async function showcasePartner(partner: Partner, details: string, logo?: 
   console.log(`[Pulsify] Posted ${business} in the partner gallery`);
 }
 
-/** Bring the card's "Represented by" line in line with the business role; with nobody left, the post comes down. */
+/** Bring the card's "Represented by" line in line with the business role; retain history when the last representative leaves. */
 export async function refreshShowcase(partner: Partner): Promise<void> {
   const gallery = galleryOf(partner.room.guild);
   const found = gallery && (await findShowcase(gallery, partner.business));
   if (!found) return;
   const reps = representatives(partner);
-  if (!reps.length) {
-    await found.thread.delete(`Nobody represents ${partner.business} any more`).catch(() => {});
-    console.log(`[Pulsify] Took ${partner.business} out of the gallery`);
-    return;
-  }
+  // An incomplete member cache must never remove a gallery post.
+  if (partner.room.guild.members.cache.size < partner.room.guild.memberCount || !businessRoleOf(partner)) return;
   const json = found.card?.components[0]?.toJSON() as unknown as Record<string, unknown> | undefined;
   if (!found.card || !json) return;
   let changed = false;

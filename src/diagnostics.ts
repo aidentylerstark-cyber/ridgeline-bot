@@ -1,0 +1,66 @@
+import { feeds, feedRoom } from './feeds.js';
+import { ChannelType, PermissionFlagsBits as V, type Guild } from 'discord.js';
+import { roleFor, privateRoom, setting } from './access.js';
+import { LEADERSHIP_ROLES } from './config.js';
+import { findRoom } from './rooms.js';
+import { businessRoleOf, listPartners } from './partners.js';
+import { read } from './state.js';
+
+export function diagnostics(guild: Guild): string[] {
+  const issues: string[] = [];
+  const bot = guild.members.me;
+  if (!bot?.permissions.has(V.ManageRoles)) issues.push('Missing Manage Roles');
+  if (!bot?.permissions.has(V.ManageChannels)) issues.push('Missing Manage Channels');
+  if (bot?.permissions.has(V.Administrator)) issues.push('Bot has Administrator. Review least privilege.');
+  for (const name of [...LEADERSHIP_ROLES, 'Moderator', 'Pulsify Employee']) {
+    if (!roleFor(guild, name)) issues.push('Verify ' + setting(name) + '_ROLE_ID');
+  }
+  for (const role of guild.roles.cache.values()) {
+    if (!role.managed && role.permissions.has(V.Administrator) && !LEADERSHIP_ROLES.some((n) => roleFor(guild, n)?.id === role.id))
+      issues.push('Review administrator role ' + role.id);
+  }
+  for (const name of [
+    'role-requests',
+    'reports',
+    'employee-records',
+    'mail-archive',
+    'message-log',
+    'member-log',
+    'mod-log',
+    'voice-log',
+    'server-log',
+  ]) {
+    const room = privateRoom(guild, name);
+    if (!room || !bot || !room.permissionsFor(bot).has([V.ViewChannel, V.SendMessages, V.AttachFiles, V.ReadMessageHistory]))
+      issues.push('#' + name + ' missing, unsafe, or inaccessible');
+  }
+  for (const name of ['site-updates', 'merch-shops', 'verified-partners', 'tuning-in', 'pulsify-mail', 'role-request']) {
+    const type = ['merch-shops', 'verified-partners'].includes(name) ? ChannelType.GuildForum : ChannelType.GuildText;
+    if (findRoom(guild, name)?.type !== type) issues.push('Check #' + name);
+  }
+  for (const partner of listPartners(guild)) {
+    if (!businessRoleOf(partner)) issues.push('Review PARTNER_ROLE_' + partner.room.id);
+  }
+  for (const name of Object.keys(feeds) as (keyof typeof feeds)[]) {
+    if (!feedRoom(guild, name)) issues.push('Enable #' + name + ' with /setup');
+    else {
+      const last = read<number>('feedSuccess:' + name);
+      if (!last || Date.now() - last > (name === 'on-air' ? 5 : name === 'out-now' ? 20 : 90) * 60000) issues.push('Check sync for #' + name);
+    }
+  }
+  if (process.env.RAILWAY_ENVIRONMENT_ID && !process.env.RAILWAY_VOLUME_MOUNT_PATH) issues.push('Verify persistent storage before cutover');
+  return issues;
+}
+
+export function statusText(guild: Guild) {
+  const issues = diagnostics(guild);
+  const synced = read<number>('merch:lastSuccess');
+  const lines = [
+    '**Pulsify server check**',
+    guild.memberCount + ' members · ' + guild.channels.cache.size + ' channels',
+    'Last full merch sync ' + (synced ? '<t:' + Math.floor(synced / 1000) + ':R>' : 'pending'),
+    issues.length ? issues.length + ' checks need attention' : 'All configured checks passed',
+    ...issues.map((s) => '• ' + s),
+  ];
+  return lines.join('\n').slice(0, 1950);
+}

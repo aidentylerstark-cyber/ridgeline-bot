@@ -1,11 +1,5 @@
-import {
-  ChannelType,
-  type CategoryChannel,
-  type Guild,
-  type OverwriteResolvable,
-  type TextChannel,
-} from 'discord.js';
-import { categoryLabel, findCategory, findRoom, roomLabel } from '../rooms.js';
+import { ChannelType, type CategoryChannel, type Guild, type OverwriteResolvable, type TextChannel } from 'discord.js';
+import { categoryLabel, categoryNameOf, findCategory, findRoom, roomLabel, slugOf } from '../rooms.js';
 
 export interface RoomSpec {
   name: string;
@@ -19,6 +13,8 @@ export interface RoomSpec {
 export async function ensureCategory(guild: Guild, name: string, overwrites?: OverwriteResolvable[]): Promise<CategoryChannel> {
   const label = categoryLabel(name);
   const existing = findCategory(guild, name);
+  if (!existing && guild.channels.cache.some((c) => c.type === ChannelType.GuildCategory && categoryNameOf(c.name) === name))
+    throw new Error('Duplicate category ' + name);
   if (!existing) return guild.channels.create({ name: label, type: ChannelType.GuildCategory, permissionOverwrites: overwrites });
   if (existing.name !== label) {
     await existing.setName(label);
@@ -34,6 +30,8 @@ export async function ensureCategory(guild: Guild, name: string, overwrites?: Ov
 export async function ensureRoom(guild: Guild, parent: CategoryChannel, spec: RoomSpec): Promise<TextChannel> {
   const label = roomLabel(spec.name);
   const existing = findRoom(guild, spec.name) as TextChannel | undefined;
+  if (existing && existing.type !== ChannelType.GuildText) throw new Error('Unexpected channel type for ' + spec.name);
+  if (!existing && guild.channels.cache.some((c) => slugOf(c.name) === spec.name)) throw new Error('Ambiguous channel ' + spec.name);
   if (!existing) {
     const created = await guild.channels.create({
       name: label,

@@ -1,3 +1,5 @@
+import { leader } from './access.js';
+import { download } from './download.js';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -34,8 +36,8 @@ const CATEGORY = 'FRONT DESK';
 const TOPIC = `What's new on pulsify.world: features, fixes and changes, posted by ${brand.name}. Read-only.`;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** Who posts updates: the CEO, the COO, the President and GTA:W Staff (the administrators). */
-const canPost = (member: GuildMember | undefined) => Boolean(member?.permissions.has(PermissionFlagsBits.Administrator));
+/** Who posts updates: verified leadership. */
+const canPost = (member: GuildMember | undefined) => Boolean(member && leader(member));
 
 export function updatesRoom(guild: Guild): TextChannel | undefined {
   const room = findRoom(guild, UPDATES_ROOM);
@@ -73,7 +75,14 @@ function updateModal(): ModalBuilder {
     .addLabelComponents(
       new LabelBuilder()
         .setLabel('Headline')
-        .setTextInputComponent(new TextInputBuilder().setCustomId('title').setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(true).setPlaceholder('e.g. Playlists are here')),
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('title')
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(100)
+            .setRequired(true)
+            .setPlaceholder('e.g. Playlists are here'),
+        ),
       new LabelBuilder()
         .setLabel("What's new")
         .setDescription('Markdown works: **bold**, - lists, #room names.')
@@ -81,7 +90,14 @@ function updateModal(): ModalBuilder {
       new LabelBuilder()
         .setLabel('Link')
         .setDescription(`Optional: the page to send people to. Adds a "See it" button.`)
-        .setTextInputComponent(new TextInputBuilder().setCustomId('link').setStyle(TextInputStyle.Short).setMaxLength(300).setRequired(false).setPlaceholder(brand.links.website)),
+        .setTextInputComponent(
+          new TextInputBuilder()
+            .setCustomId('link')
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(300)
+            .setRequired(false)
+            .setPlaceholder(brand.links.website),
+        ),
       new LabelBuilder()
         .setLabel('Image')
         .setDescription('Optional: one screenshot or picture, up to 8 MB')
@@ -91,9 +107,9 @@ function updateModal(): ModalBuilder {
 
 /** `/update`: open the form. */
 export async function handleUpdateCommand(interaction: ChatInputCommandInteraction): Promise<void> {
-  const member = await interaction.guild?.members.fetch(interaction.user.id).catch(() => undefined);
+  const member = interaction.guild?.members.cache.get(interaction.user.id);
   if (!canPost(member)) {
-    await interaction.reply({ content: 'Only leadership and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: 'Only Pulsify leadership can post site updates.', flags: MessageFlags.Ephemeral });
     return;
   }
   await interaction.showModal(updateModal());
@@ -111,21 +127,24 @@ function linkFrom(text: string): string | undefined {
 
 /** The form came back: post the card in #site-updates. */
 export async function handleUpdateSubmit(interaction: ModalSubmitInteraction): Promise<void> {
-  const guild = interaction.guild;
-  const member = await guild?.members.fetch(interaction.user.id).catch(() => undefined);
-  if (!guild || !canPost(member)) {
-    await interaction.reply({ content: 'Only leadership and GTA:W Staff can post site updates.', flags: MessageFlags.Ephemeral });
-    return;
-  }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const guild = interaction.guild;
+  const member = await guild?.members.fetch({ user: interaction.user.id, force: true }).catch(() => undefined);
+  if (!guild || !canPost(member)) return void (await interaction.editReply('Only Pulsify leadership can post site updates.'));
 
   const title = interaction.fields.getTextInputValue('title').trim();
   const body = interaction.fields.getTextInputValue('body').trim();
   const typedLink = interaction.fields.getTextInputValue('link').trim();
   const link = typedLink ? linkFrom(typedLink) : undefined;
   // Nothing is posted on a bad link or image, so the text is handed back to paste into a new form.
-  const tryAgain = (problem: string) => interaction.editReply(`${problem} Nothing was posted. Your text, to paste back in:\n\n**${title}**\n${body}`.slice(0, 2000));
-  if (typedLink && !link) return void (await tryAgain(`\`${typedLink.slice(0, 100)}\` isn't a link I can use; it should look like \`${brand.links.website}/charts\`.`));
+  const tryAgain = (problem: string) =>
+    interaction.editReply({
+      content: problem + ' Your draft is attached.',
+      files: [new AttachmentBuilder(Buffer.from([title, body, typedLink].join('\n\n')), { name: 'draft.txt' })],
+      allowedMentions: { parse: [] },
+    });
+  if (typedLink && !link)
+    return void (await tryAgain(`\`${typedLink.slice(0, 100)}\` isn't a link I can use; it should look like \`${brand.links.website}/charts\`.`));
 
   const files = [iconFile()];
   let image: string | undefined;
@@ -133,10 +152,10 @@ export async function handleUpdateSubmit(interaction: ModalSubmitInteraction): P
   if (upload) {
     if (!upload.contentType?.startsWith('image/')) return void (await tryAgain('That attachment is not an image.'));
     if (upload.size > MAX_IMAGE_BYTES) return void (await tryAgain('That image is over 8 MB.'));
-    const res = await fetch(upload.url).catch(() => undefined);
-    if (!res?.ok) return void (await tryAgain("The image couldn't be read."));
+    const res = await download(upload.url).catch(() => undefined);
+    if (!res) return void (await tryAgain("The image couldn't be read."));
     image = `update-${upload.name.replace(/[^\w.-]/g, '_')}`;
-    files.push(new AttachmentBuilder(Buffer.from(await res.arrayBuffer()), { name: image }));
+    files.push(new AttachmentBuilder(res, { name: image }));
   }
 
   const container = new ContainerBuilder()
@@ -154,14 +173,17 @@ export async function handleUpdateSubmit(interaction: ModalSubmitInteraction): P
       row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('See it').setURL(link)),
     );
   }
-  container.addTextDisplayComponents((t) => t.setContent(`-# Posted by ${member!.displayName} · <t:${Math.floor(Date.now() / 1000)}:D> · ${brand.name}`));
+  container.addTextDisplayComponents((t) =>
+    t.setContent(`-# Posted by ${member!.displayName} · <t:${Math.floor(Date.now() / 1000)}:D> · ${brand.name}`),
+  );
 
   try {
-    const room = await ensureUpdatesRoom(guild);
+    const room = updatesRoom(guild);
+    if (!room) return void (await tryAgain('The site updates room needs setup.'));
     const post = await room.send({ components: [container], files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
     await interaction.editReply(`Posted in ${room}: ${post.url}`);
   } catch (err) {
-    console.error('[Discord Bot] Site update failed to post:', err);
+    console.error('[Discord Bot] Site update failed to post:', err instanceof Error ? err.name : 'unknown error');
     await tryAgain("The update couldn't be posted just now.");
   }
 }

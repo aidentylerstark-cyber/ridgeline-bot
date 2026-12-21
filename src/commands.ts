@@ -1,10 +1,8 @@
-import {
-  MessageFlags,
-  PermissionFlagsBits,
-  SlashCommandBuilder,
-  type ChatInputCommandInteraction,
-  type GuildMember,
-} from 'discord.js';
+import { previewSetup } from './setup/owner.js';
+import { communityCommands, communityAction } from './community.js';
+import { statusText } from './diagnostics.js';
+import { moderator, assignable } from './access.js';
+import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder, type ChatInputCommandInteraction } from 'discord.js';
 import { joinCardMessage, linkButtons, welcomePanelMessage } from './welcome.js';
 import { FAQ, faqIndexReply, faqReply, findFaq } from './faq.js';
 import { brand } from './config.js';
@@ -12,6 +10,15 @@ import { MERCH_ROOM, artistName, artistSlugFrom, setArtistLink } from './merch.j
 import { UPDATES_ROOM, handleUpdateCommand } from './updates.js';
 
 export const commandDefinitions = [
+  ...communityCommands,
+  new SlashCommandBuilder()
+    .setName('setup')
+    .setDescription('Preview Pulsify community setup (server owner only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName('status')
+    .setDescription('Pulsify configuration and sync health (staff only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers),
   new SlashCommandBuilder().setName('links').setDescription(`Get the ${brand.name} website and merch shop links`),
   new SlashCommandBuilder()
     .setName('faq')
@@ -50,11 +57,24 @@ export const commandDefinitions = [
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 ].map((c) => c.toJSON());
 
-const isStaff = (member: GuildMember) =>
-  member.permissions.has(PermissionFlagsBits.Administrator) || member.roles.cache.some((r) => r.name === 'Moderator');
+const isStaff = moderator;
 
 export async function handleCommand(interaction: ChatInputCommandInteraction): Promise<void> {
+  if (communityCommands.some((c) => c.name === interaction.commandName)) return communityAction(interaction, interaction.commandName);
   switch (interaction.commandName) {
+    case 'setup':
+      return previewSetup(interaction);
+    case 'status': {
+      const guild = interaction.guild;
+      const member = guild?.members.cache.get(interaction.user.id);
+      await interaction.reply({
+        content: guild && member && moderator(member) ? statusText(guild) : 'Staff only.',
+        flags: MessageFlags.Ephemeral,
+        allowedMentions: { parse: [] },
+      });
+      return;
+    }
+
     case 'links': {
       const panel = welcomePanelMessage(interaction.guild);
       await interaction.reply({ components: panel.components, files: panel.files, flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
@@ -81,20 +101,20 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
     }
 
     case 'merch': {
-      const staff = interaction.guild && (await interaction.guild.members.fetch(interaction.user.id).catch(() => undefined));
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const staff = interaction.guild && (await interaction.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => undefined));
       if (!interaction.guild || !staff || !isStaff(staff)) {
-        await interaction.reply({ content: 'Only moderators, leadership and GTA:W Staff can do that.', flags: MessageFlags.Ephemeral });
+        await interaction.editReply('Only verified moderators and leadership can do that.');
         return;
       }
       const page = interaction.options.getString('page', true);
       const slug = artistSlugFrom(page) ?? (/^[a-z0-9-]+$/i.test(page.trim()) ? page.trim().toLowerCase() : undefined);
       if (!slug) {
-        await interaction.reply({ content: 'That needs to be a Pulsify artist page, like `https://pulsify.world/artists/aiden`.', flags: MessageFlags.Ephemeral });
+        await interaction.editReply('Enter a Pulsify artist page or artist slug.');
         return;
       }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       if (interaction.options.getSubcommand() === 'unlink') {
-        await setArtistLink(interaction.guild, slug, null, staff.displayName);
+        await setArtistLink(interaction.guild, slug, null, staff.id);
         await interaction.editReply(`**${slug}** is no longer tagged with anyone.`);
         return;
       }
@@ -108,10 +128,11 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
         await interaction.editReply(`There's no artist at \`pulsify.world/artists/${slug}\`. Check the link.`);
         return;
       }
-      const role = interaction.guild.roles.cache.find((r) => r.name === 'Artist');
+      const role = assignable(interaction.guild, 'Artist');
+      if (!role) return void (await interaction.editReply('Check the Artist role and hierarchy first.'));
       const giveRole = Boolean(role && !artist.roles.cache.has(role.id));
       if (role && giveRole) await artist.roles.add(role, `Linked to ${name} by ${staff.user.username}`);
-      await setArtistLink(interaction.guild, slug, artist.id, staff.displayName);
+      await setArtistLink(interaction.guild, slug, artist.id, staff.id);
       await interaction.editReply(
         `${artist} is now the artist behind **${name}**${giveRole ? ' and has the Artist role' : ''}. ` +
           `Their #${MERCH_ROOM} post is tagged with them as soon as their shop has something on the shelf.`,

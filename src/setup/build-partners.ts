@@ -2,9 +2,9 @@
  * PARTNERS: Verified Business Partners of Pulsify.
  *  - Creates the Verified Business Partner role and the hidden PARTNERS category.
  *  - Builds #verified-partners on THE FLOOR as a read-only forum in gallery layout: one locked post per partner
- *    business, its logo as the tile, plus a pinned "About" post. An older text-channel gallery is moved over and removed.
+ *    business, its logo as the tile, plus a pinned "About" post. An older text-channel gallery is retained.
  *  - Brings every partner in line: its own business role (PARTNERS role section), room access by that role,
- *    rooms A to Z, and a gallery post (with the logo from its request when one was sent).
+ *    rooms A to Z, and a gallery post (without private answers).
  *  - Refreshes the pinned #role-request panel.
  * Each approved partner's private room (its role + CEO + COO + President) is opened by the bot on approval.
  * Safe to re-run.
@@ -20,14 +20,12 @@ import {
   type CategoryChannel,
   type ForumChannel,
   type Guild,
-  type Message,
   type TextChannel,
 } from 'discord.js';
 import { withGuild } from './connect.js';
 import {
   GALLERY_INTRO_TITLE,
   GALLERY_ROOM,
-  LOGO_NAME,
   PARTNER_COLOR,
   PARTNER_ROLE,
   ensurePartnerCategory,
@@ -35,52 +33,17 @@ import {
   galleryIntroMessage,
   galleryPosts,
   listPartners,
-  logoFromComponents,
   organizePartners,
   showcasePartner,
   syncPartner,
   type Partner,
 } from '../partners.js';
-import { REVIEW_ROOM, ROLE_ROOM, rolePanelMessage } from '../role-requests.js';
+import { ROLE_ROOM, rolePanelMessage } from '../role-requests.js';
 import { findCategory, findRoom, roomLabel } from '../rooms.js';
 
 const GUIDELINES =
   'The businesses Pulsify works with, each verified by the CEO, COO and President: ad partners on the Pulsify stream, venues that book artists, sponsors. ' +
   'One post per business. Read-only; want your business here? Request Verified Business Partner in role-request.';
-
-/** Every text in a message's components, in order. */
-function textsOf(components: unknown): string[] {
-  const texts: string[] = [];
-  const walk = (node: unknown): void => {
-    if (!node || typeof node !== 'object') return;
-    const n = node as Record<string, unknown>;
-    if (typeof n.content === 'string') texts.push(n.content);
-    for (const v of Object.values(n)) if (typeof v === 'object') walk(v);
-  };
-  walk(components);
-  return texts;
-}
-
-/** What a gallery card said: the business (its title), the description under it, and the partner-since date. */
-function readCard(message: Message) {
-  const texts = textsOf(message.components.map((c) => c.toJSON()));
-  const head = texts.find((t) => /^### /m.test(t));
-  const title = head?.match(/^### (.+)$/m)?.[1];
-  const details = head && title ? head.slice(head.indexOf(`### ${title}\n`) + title.length + 5).trim() : '';
-  const since = texts.join('\n').match(/Partner since:\*\* <t:(\d+):D>/);
-  return { title, details, since: since ? new Date(Number(since[1]) * 1000) : message.createdAt };
-}
-
-/** The approved request that verified this business, with its logo and its "what it does" answer. */
-async function requestFor(guild: Guild, business: string) {
-  const reviews = findRoom(guild, REVIEW_ROOM) as TextChannel | undefined;
-  const asked = `**The business you represent**\n${business}`;
-  const request = (await reviews?.messages.fetch({ limit: 100 }))?.find((m) => textsOf(m.components.map((c) => c.toJSON())).some((t) => t.startsWith(asked)));
-  if (!request) return undefined;
-  const json = request.components.map((c) => c.toJSON());
-  const answer = textsOf(json).find((t) => /^\*\*What (it|the business) does/.test(t));
-  return { logo: await logoFromComponents(json), details: answer ? answer.slice(answer.indexOf('\n') + 1).trim() : '', at: request.editedAt ?? request.createdAt };
-}
 
 /** The gallery forum: created if missing; an older text-channel gallery is renamed out of the way, moved over, then removed. */
 async function ensureGallery(guild: Guild, floor: CategoryChannel): Promise<ForumChannel> {
@@ -93,7 +56,16 @@ async function ensureGallery(guild: Guild, floor: CategoryChannel): Promise<Foru
     },
     {
       id: guild.client.user.id,
-      allow: [V.ViewChannel, V.ReadMessageHistory, V.SendMessages, V.SendMessagesInThreads, V.ManageThreads, V.ManageMessages, V.EmbedLinks, V.AttachFiles],
+      allow: [
+        V.ViewChannel,
+        V.ReadMessageHistory,
+        V.SendMessages,
+        V.SendMessagesInThreads,
+        V.ManageThreads,
+        V.ManageMessages,
+        V.EmbedLinks,
+        V.AttachFiles,
+      ],
     },
   ];
   const existing = findRoom(guild, GALLERY_ROOM);
@@ -119,17 +91,7 @@ async function ensureGallery(guild: Guild, floor: CategoryChannel): Promise<Foru
   });
   console.log(`[Pulsify] Created the #${forum.name} forum`);
 
-  if (old) {
-    const cards = (await old.messages.fetch({ limit: 100 })).filter((m) => m.author.id === guild.client.user.id && !m.pinned);
-    for (const card of [...cards.values()].reverse()) {
-      const { title, details, since } = readCard(card);
-      const partner = title && listPartners(guild).find((p) => p.business === title);
-      if (!partner) continue;
-      await showcasePartner(partner, details, await logoFromComponents(card.components.map((c) => c.toJSON())), since);
-    }
-    await old.delete('Moved to the verified-partners forum');
-    console.log('[Pulsify] Moved the old gallery into the forum and removed it');
-  }
+  if (old) console.warn('[Pulsify] Previous gallery retained for review.');
   return forum;
 }
 
@@ -148,22 +110,22 @@ async function ensureIntro(guild: Guild, forum: ForumChannel): Promise<void> {
   console.log('[Pulsify] Posted the pinned About post');
 }
 
-/** Every partner has a gallery post, and it shows the logo from its request when one was sent. */
-async function ensureShowcase(guild: Guild, forum: ForumChannel, partner: Partner): Promise<void> {
-  const found = await findShowcase(forum, partner.business);
-  const hasLogo = found?.card && JSON.stringify(found.card.components.map((c) => c.toJSON())).includes(LOGO_NAME);
-  if (found && hasLogo) return;
-  const request = await requestFor(guild, partner.business);
-  if (found?.card && !request?.logo) return; // nothing better to show
-  const card = found?.card ? readCard(found.card) : undefined;
-  await showcasePartner(partner, card?.details || request?.details || '', request?.logo, card?.since ?? request?.at);
+// Private review answers never become public gallery copy.
+async function ensureShowcase(_guild: Guild, gallery: ForumChannel, partner: Partner) {
+  if (!(await findShowcase(gallery, partner.business))) await showcasePartner(partner, '');
 }
 
 await withGuild(async (guild) => {
   await Promise.all([guild.roles.fetch(), guild.channels.fetch(), guild.members.fetch()]);
 
   if (!guild.roles.cache.some((r) => r.name === PARTNER_ROLE)) {
-    await guild.roles.create({ name: PARTNER_ROLE, colors: { primaryColor: PARTNER_COLOR }, hoist: true, permissions: [], reason: 'Verified Business Partners of Pulsify' });
+    await guild.roles.create({
+      name: PARTNER_ROLE,
+      colors: { primaryColor: PARTNER_COLOR },
+      hoist: true,
+      permissions: [],
+      reason: 'Verified Business Partners of Pulsify',
+    });
     console.log(`[Pulsify] Created role ${PARTNER_ROLE}`);
   }
   await ensurePartnerCategory(guild);

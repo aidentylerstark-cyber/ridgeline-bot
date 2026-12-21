@@ -1,3 +1,6 @@
+import { holds, leader, privateAccess, privateRoom, roleFor } from './access.js';
+import { allocate, read, save, serial } from './state.js';
+import { download } from './download.js';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -26,7 +29,7 @@ import {
 } from 'discord.js';
 import { LEADERSHIP_ROLES, brand } from './config.js';
 import { ICON_URL, iconFile } from './assets.js';
-import { ARROW, findCategory, findRoom } from './rooms.js';
+import { ARROW, findCategory } from './rooms.js';
 import { cardMessage } from './cards.js';
 
 /**
@@ -111,58 +114,52 @@ function readTicket(channel: TextChannel): Ticket | null {
   // The tag is always last in the topic; anchoring it means a subject typed to look like one is never read.
   const m = channel.topic?.match(/\[mail:(\d+):(\w+):(\d+)\]$/);
   if (!m || !DEPARTMENTS[m[2]]) return null;
-  const subject = channel.topic?.match(/Subject: (.+?) · /)?.[1] ?? '(no subject)';
+  const subject = channel.topic?.match(/Subject: (.+?) · From: /)?.[1] ?? '(no subject)';
   return { number: Number(m[1]), dept: m[2], openerId: m[3], subject };
 }
 
-const rolesNamed = (guild: Guild, names: string[]) => names.map((n) => guild.roles.cache.find((r) => r.name === n)).filter((r): r is Role => Boolean(r));
+const rolesNamed = (guild: Guild, names: string[]) => names.map((n) => roleFor(guild, n)).filter((r): r is Role => Boolean(r));
 
 function isStaffFor(member: GuildMember, dept: string): boolean {
-  if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
-  return member.roles.cache.some((r) => DEPARTMENTS[dept].roles.includes(r.name));
+  if (leader(member)) return true;
+  return DEPARTMENTS[dept].roles.some((name) => holds(member, name));
 }
 
 const mailCategory = (guild: Guild) => findCategory(guild, MAIL_CATEGORY);
 const openTickets = (guild: Guild) =>
-  guild.channels.cache.filter((c): c is TextChannel => c.type === ChannelType.GuildText && c.parentId === mailCategory(guild)?.id && Boolean(readTicket(c)));
+  guild.channels.cache.filter(
+    (c): c is TextChannel => c.type === ChannelType.GuildText && c.parentId === mailCategory(guild)?.id && Boolean(readTicket(c)),
+  );
 
-let lastNumber = 0;
-let numbering: Promise<unknown> = Promise.resolve();
-
-/** Next number after every open conversation, the recent archive and the last one handed out; one at a time, so two letters never share one. */
-function nextNumber(guild: Guild): Promise<number> {
-  const next = numbering.then(async () => (lastNumber = Math.max(lastNumber, await highestNumber(guild)) + 1));
-  numbering = next.catch(() => {});
-  return next;
+async function nextNumber(guild: Guild) {
+  let floor = 0;
+  if (read<number>('mail:counter') === undefined) {
+    for (const c of openTickets(guild).values()) floor = Math.max(floor, readTicket(c)!.number);
+    const archive = privateRoom(guild, ARCHIVE_ROOM);
+    if (!archive) throw new Error('A restricted mail archive is required');
+    let before: string | undefined;
+    for (;;) {
+      const page = await archive.messages.fetch({ limit: 100, before });
+      for (const m of page.values()) {
+        if (m.author.id !== guild.client.user.id) continue;
+        const text = m.embeds[0]?.title ?? JSON.stringify(m.components);
+        const number = text.match(/Pulsify Mail #(\d{1,12})/)?.[1];
+        if (number) floor = Math.max(floor, Number(number));
+      }
+      if (page.size < 100) break;
+      before = page.lastKey();
+    }
+  }
+  return allocate('mail:counter', floor);
 }
-
-async function highestNumber(guild: Guild): Promise<number> {
-  const numbers = openTickets(guild).map((c) => readTicket(c)!.number);
-  const archive = findRoom(guild, ARCHIVE_ROOM) as TextChannel | undefined;
-  const recent = await archive?.messages.fetch({ limit: 100 }).catch(() => undefined);
-  recent?.forEach((m) => {
-    const text = m.embeds[0]?.title ?? JSON.stringify(m.components.map((c) => c.toJSON()));
-    const n = text.match(/Pulsify Mail #(\d+)/)?.[1] ?? text.match(/#(\d+)/)?.[1];
-    if (n) numbers.push(Number(n));
-  });
-  return Math.max(0, ...numbers);
-}
-
-const slug = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 40) || 'message';
 
 /** Re-upload a sender's attachments so they live with the conversation. */
 async function carryFiles(files: ReadonlyMap<string, Attachment> | null | undefined): Promise<AttachmentBuilder[]> {
   const out: AttachmentBuilder[] = [];
   for (const file of files?.values() ?? []) {
-    if (file.size > MAX_FILE_BYTES) continue;
-    const res = await fetch(file.url).catch(() => undefined);
-    if (!res?.ok) continue;
-    out.push(new AttachmentBuilder(Buffer.from(await res.arrayBuffer()), { name: file.name.replace(/[^\w.-]/g, '_') }));
+    if (file.size > MAX_FILE_BYTES) throw new Error('Attachment exceeds 8 MiB');
+    const name = out.length + 1 + '-' + file.name.replace(/[^\w.-]/g, '_');
+    out.push(new AttachmentBuilder(await download(file.url), { name }));
   }
   return out;
 }
@@ -202,13 +199,16 @@ function emailMessage(email: Email, mentions: { users?: string[]; roles?: string
 
   const images = email.files.filter((f) => /\.(png|jpe?g|gif|webp)$/i.test(f.name ?? ''));
   const others = email.files.filter((f) => !images.includes(f));
-  if (images.length) container.addMediaGalleryComponents((g) => g.addItems(...images.map((f) => (item: any) => item.setURL(`attachment://${f.name}`))));
+  if (images.length)
+    container.addMediaGalleryComponents((g) => g.addItems(...images.map((f) => (item: any) => item.setURL(`attachment://${f.name}`))));
   for (const f of others) container.addFileComponents((file) => file.setURL(`attachment://${f.name}`));
 
   container.addActionRowComponents(actionRow());
   const mentionLine = [...(mentions.roles ?? []).map((id) => `<@&${id}>`), ...(mentions.users ?? []).map((id) => `<@${id}>`)].join(' ');
   return {
-    components: mentionLine ? [new ContainerBuilder().addTextDisplayComponents((t) => t.setContent(`-# 📨 New mail for ${mentionLine}`)), container] : [container],
+    components: mentionLine
+      ? [new ContainerBuilder().addTextDisplayComponents((t) => t.setContent(`-# 📨 New mail for ${mentionLine}`)), container]
+      : [container],
     files: email.files,
     flags: MessageFlags.IsComponentsV2,
     allowedMentions: { users: mentions.users ?? [], roles: mentions.roles ?? [] },
@@ -227,7 +227,7 @@ export function mailPanelMessage(): MessageCreateOptions {
         .addTextDisplayComponents((t) =>
           t.setContent(
             '## 📧 Pulsify Mail\n' +
-              'Write to the right desk at Pulsify and the conversation opens privately between you and that team. ' +
+              'Write to the right desk at Pulsify and the conversation opens with that team. Leadership and server administrators can also read it. Closed mail is restricted to them. ' +
               'Replies land right here in the server, like an inbox.',
           ),
         )
@@ -251,26 +251,49 @@ export function mailPanelMessage(): MessageCreateOptions {
   return { components: [container], files: [iconFile()], flags: MessageFlags.IsComponentsV2 };
 }
 
-function composeModal(): ModalBuilder {
+export function composeModal(subject?: string): ModalBuilder {
   return new ModalBuilder()
     .setCustomId(COMPOSE_MODAL)
-    .setTitle('New message · Pulsify Mail')
+    .setTitle(subject ?? 'New message · Pulsify Mail')
     .addLabelComponents(
-      new LabelBuilder()
-        .setLabel('To')
-        .setStringSelectMenuComponent(
-          new StringSelectMenuBuilder()
-            .setCustomId('to')
-            .setPlaceholder('Choose a desk')
-            .setRequired(true)
-            .addOptions(Object.entries(DEPARTMENTS).map(([key, d]) => ({ label: `${d.name} · ${d.address}`, value: key, description: d.blurb }))),
-        ),
+      new LabelBuilder().setLabel('To').setStringSelectMenuComponent(
+        new StringSelectMenuBuilder()
+          .setCustomId('to')
+          .setPlaceholder('Choose a desk')
+          .setRequired(true)
+          .addOptions(
+            Object.entries(DEPARTMENTS).map(([key, d]) => ({
+              label: `${d.name} · ${d.address}`,
+              value: key,
+              description: d.blurb,
+              default: !!subject && key === 'business',
+            })),
+          ),
+      ),
       new LabelBuilder()
         .setLabel('Subject')
-        .setTextInputComponent(new TextInputBuilder().setCustomId('subject').setStyle(TextInputStyle.Short).setMaxLength(80).setRequired(true).setPlaceholder('e.g. Booking an artist for Friday night')),
-      new LabelBuilder()
-        .setLabel('Message')
-        .setTextInputComponent(new TextInputBuilder().setCustomId('body').setStyle(TextInputStyle.Paragraph).setMaxLength(2000).setRequired(true)),
+        .setTextInputComponent(
+          new TextInputBuilder(subject ? { value: subject + ' · ' } : {})
+            .setCustomId('subject')
+            .setStyle(TextInputStyle.Short)
+            .setMaxLength(80)
+            .setRequired(true)
+            .setPlaceholder('e.g. Booking an artist for Friday night'),
+        ),
+      new LabelBuilder().setLabel('Message').setTextInputComponent(
+        new TextInputBuilder()
+          .setCustomId('body')
+          .setStyle(TextInputStyle.Paragraph)
+          .setMaxLength(2000)
+          .setRequired(true)
+          .setPlaceholder(
+            subject === 'Booking'
+              ? 'Artist or act, event, date and time zone, venue, budget and contact'
+              : subject
+                ? 'Business or artist, link, placement, dates, budget and contact'
+                : 'How can we help?',
+          ),
+      ),
       new LabelBuilder()
         .setLabel('Attachment')
         .setDescription('Optional: up to 3 files, 8 MB each')
@@ -300,7 +323,7 @@ function closeModal(): ModalBuilder {
     .addLabelComponents(
       new LabelBuilder()
         .setLabel('Closing note')
-        .setDescription('Optional. Saved with the transcript and sent to the sender.')
+        .setDescription('Optional. Saved for leadership and server administrators.')
         .setTextInputComponent(new TextInputBuilder().setCustomId('note').setStyle(TextInputStyle.Paragraph).setMaxLength(500).setRequired(false)),
     );
 }
@@ -338,31 +361,61 @@ export async function handleMailButton(interaction: ButtonInteraction): Promise<
 }
 
 export async function handleMailModal(interaction: ModalSubmitInteraction): Promise<void> {
-  if (interaction.customId === COMPOSE_MODAL) return compose(interaction);
-  if (interaction.customId === REPLY_MODAL) return reply(interaction);
-  if (interaction.customId === CLOSE_MODAL) return close(interaction);
+  if ([COMPOSE_MODAL, REPLY_MODAL, CLOSE_MODAL].includes(interaction.customId)) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!interaction.guild || !interaction.inCachedGuild()) return void (await interaction.editReply('Use this in Pulsify.'));
+    if (interaction.customId === COMPOSE_MODAL) return serial('compose:' + interaction.user.id, () => compose(interaction));
+    return serial('ticket:' + interaction.channelId, async () => {
+      const guild = interaction.guild!;
+      const room = await guild.channels.fetch(interaction.channelId!, { force: true });
+      const member = await guild.members.fetch({ user: interaction.user.id, force: true });
+      const ticket = room?.type === ChannelType.GuildText ? readTicket(room) : null;
+      if (
+        !ticket ||
+        room?.type !== ChannelType.GuildText ||
+        room.parentId !== mailCategory(guild)?.id ||
+        !room.permissionsFor(member).has(PermissionFlagsBits.ViewChannel) ||
+        !privateAccess(room, DEPARTMENTS[ticket.dept].roles, ticket.openerId) ||
+        (member.id !== ticket.openerId && !isStaffFor(member, ticket.dept))
+      ) {
+        await interaction.editReply('This conversation is closed or your access has changed.');
+        return;
+      }
+      if (interaction.customId === CLOSE_MODAL) return close(interaction, member, room, ticket);
+      return reply(interaction, member, room, ticket);
+    });
+  }
   await interaction.reply({ content: "That form isn't active any more.", flags: MessageFlags.Ephemeral });
 }
 
 /** Open a conversation room for `member` to `deptKey` and post their first email. */
-export async function openConversation(member: GuildMember, deptKey: string, subject: string, body: string, files: AttachmentBuilder[] = []): Promise<TextChannel> {
+export async function openConversation(
+  member: GuildMember,
+  deptKey: string,
+  subject: string,
+  body: string,
+  files: AttachmentBuilder[] = [],
+): Promise<TextChannel> {
   const guild = member.guild;
   const dept = DEPARTMENTS[deptKey];
   const category = mailCategory(guild);
   if (!dept || !category) throw new Error('Pulsify Mail is not set up');
+  if (!body.trim() || !subject.replace(/[[\]]/g, '').trim()) throw new Error('Subject and message are required');
+  if (rolesNamed(guild, dept.roles).length !== dept.roles.length) throw new Error('Desk roles are not configured');
   // Square brackets are the ticket tag's; keep them out of the subject.
   subject = subject.replace(/[[\]]/g, '');
   const ticket: Ticket = { number: await nextNumber(guild), dept: deptKey, openerId: member.id, subject };
   const V = PermissionFlagsBits;
   const participant = [V.ViewChannel, V.SendMessages, V.ReadMessageHistory, V.AttachFiles, V.EmbedLinks];
   const channel = await guild.channels.create({
-    name: `✉️${ARROW}${pad(ticket.number)}-${slug(subject)}`,
+    name: `✉️${ARROW}${pad(ticket.number)}`,
     type: ChannelType.GuildText,
     parent: category.id,
     topic: `Pulsify Mail #${pad(ticket.number)} · To: ${dept.address} · Subject: ${subject} · From: ${member.displayName} ${META(ticket)}`,
     permissionOverwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
       { id: member.id, allow: participant },
+      ...rolesNamed(guild, LEADERSHIP_ROLES).map((r) => ({ id: r.id, allow: participant })),
       ...rolesNamed(guild, dept.roles).map((r) => ({ id: r.id, allow: participant })),
       { id: guild.client.user.id, allow: [...participant, V.ManageChannels, V.ManageMessages] },
     ],
@@ -386,8 +439,8 @@ export async function openConversation(member: GuildMember, deptKey: string, sub
     components: [
       new ContainerBuilder().addTextDisplayComponents((t) =>
         t.setContent(
-          `-# 🔐 Only you and Pulsify ${dept.name} can see this conversation. Press **Reply** to write back, or just type here. ` +
-            'Either side can close it with **Close conversation**; you will get a copy of the whole thread.',
+          `-# 🔐 Visible to you, Pulsify ${dept.name}, leadership and server administrators. Press **Reply** to write back, or just type here. ` +
+            'Either side can close it with **Close conversation**; only leadership and server administrators can read closed mail.',
         ),
       ),
     ],
@@ -398,22 +451,25 @@ export async function openConversation(member: GuildMember, deptKey: string, sub
 }
 
 async function compose(interaction: ModalSubmitInteraction): Promise<void> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const member = interaction.member as GuildMember;
   const guild = interaction.guild!;
   const deptKey = interaction.fields.getStringSelectValues('to')[0];
   const dept = DEPARTMENTS[deptKey];
   const category = mailCategory(guild);
-  if (!dept || !category) {
+  if (!dept || !category || !privateRoom(guild, ARCHIVE_ROOM)) {
     await interaction.editReply('Pulsify Mail is not set up yet. Ask a moderator.');
     return;
   }
+  if (rolesNamed(guild, dept.roles).length !== dept.roles.length)
+    return void (await interaction.editReply('This desk needs a role setup check. Please contact Management.'));
   const subject = interaction.fields.getTextInputValue('subject').trim();
   const body = interaction.fields.getTextInputValue('body').trim();
   // Checked again here: a form opened earlier, or on another device, gets past the button's check.
   const mine = openTickets(guild).filter((c) => readTicket(c)?.openerId === member.id);
   if (mine.size >= MAX_OPEN_PER_MEMBER) {
-    await interaction.editReply(`You already have ${mine.size} open conversations: ${mine.map((c) => `${c}`).join(', ')}. Close one before starting another.`);
+    await interaction.editReply(
+      `You already have ${mine.size} open conversations: ${mine.map((c) => `${c}`).join(', ')}. Close one before starting another.`,
+    );
     return;
   }
 
@@ -422,20 +478,12 @@ async function compose(interaction: ModalSubmitInteraction): Promise<void> {
     const channel = await openConversation(member, deptKey, subject, body, files);
     await interaction.editReply(`Sent to **${dept.address}**. Your conversation is open in ${channel}.`);
   } catch (err) {
-    console.error('[Discord Bot] Pulsify Mail compose failed:', err);
+    console.error('[Discord Bot] Pulsify Mail compose failed:', err instanceof Error ? err.name : 'unknown error');
     await interaction.editReply("Your message couldn't be sent just now. Try again in a moment.");
   }
 }
 
-async function reply(interaction: ModalSubmitInteraction): Promise<void> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const member = interaction.member as GuildMember;
-  const channel = interaction.channel as TextChannel;
-  const ticket = closingRooms.has(channel.id) ? null : readTicket(channel);
-  if (!ticket) {
-    await interaction.editReply('This conversation is no longer open.');
-    return;
-  }
+async function reply(interaction: ModalSubmitInteraction, member: GuildMember, channel: TextChannel, ticket: Ticket): Promise<void> {
   const dept = DEPARTMENTS[ticket.dept];
   const fromDesk = member.id !== ticket.openerId;
   const opener = await interaction.guild!.members.fetch(ticket.openerId).catch(() => undefined);
@@ -459,7 +507,7 @@ async function reply(interaction: ModalSubmitInteraction): Promise<void> {
     );
     await interaction.editReply('Sent.');
   } catch (err) {
-    console.error('[Discord Bot] Pulsify Mail reply failed:', err);
+    console.error('[Discord Bot] Pulsify Mail reply failed:', err instanceof Error ? err.name : 'unknown error');
     await interaction.editReply("Your reply couldn't be sent just now. Try again in a moment.");
   }
 }
@@ -475,7 +523,12 @@ function texts(message: Message): string {
     if (n.file?.url) out.push(`[attachment] ${n.file.url}`);
     n.components?.forEach(walk);
   };
-  message.components.forEach((c) => walk(c.toJSON()));
+  for (const c of message.components) {
+    const block = c.toJSON();
+    const first = 'components' in block ? block.components[0] : undefined;
+    if (first && 'content' in first && first.content.startsWith('-# 📨 New mail for')) continue;
+    walk(block);
+  }
   return out.join('\n');
 }
 
@@ -485,7 +538,7 @@ const plain = (text: string) =>
     .replace(/\*\*|__|^-# /gm, '')
     .trim();
 
-async function transcript(channel: TextChannel, ticket: Ticket): Promise<string> {
+export async function transcript(channel: TextChannel, ticket: Ticket): Promise<string> {
   const all: Message[] = [];
   let before: string | undefined;
   for (;;) {
@@ -505,7 +558,7 @@ async function transcript(channel: TextChannel, ticket: Ticket): Promise<string>
   for (const m of all.reverse()) {
     if (m.author.bot && m.flags.has(MessageFlags.IsComponentsV2)) {
       const text = plain(texts(m));
-      if (text.startsWith('🔐') || text.startsWith('📨 New mail for')) continue;
+      if (text.startsWith('🔐')) continue;
       lines.push('─'.repeat(60), text, '');
     } else if (!m.author.bot) {
       const files = m.attachments.map((a) => `[attachment] ${a.url}`).join('\n');
@@ -515,82 +568,78 @@ async function transcript(channel: TextChannel, ticket: Ticket): Promise<string>
   return lines.join('\n');
 }
 
-/** Conversations being closed: the room lingers a few seconds after, and nothing more happens in it. */
-const closingRooms = new Set<string>();
-
-async function close(interaction: ModalSubmitInteraction): Promise<void> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const member = interaction.member as GuildMember;
-  const channel = interaction.channel as TextChannel;
-  const ticket = closingRooms.has(channel.id) ? null : readTicket(channel);
-  if (ticket) closingRooms.add(channel.id);
-  if (!ticket) {
-    await interaction.editReply('This conversation is already closed.');
+async function close(interaction: ModalSubmitInteraction, member: GuildMember, channel: TextChannel, ticket: Ticket) {
+  const guild = channel.guild;
+  const archive = privateRoom(guild, ARCHIVE_ROOM);
+  if (!archive || archive.id === channel.id) {
+    await interaction.editReply('No restricted archive is available. This conversation stays open. Ask leadership to check #mail-archive.');
     return;
   }
-  const dept = DEPARTMENTS[ticket.dept];
+
   const note = interaction.fields.getTextInputValue('note').trim();
-
+  const dept = DEPARTMENTS[ticket.dept];
+  const V = PermissionFlagsBits;
+  const original = channel.permissionOverwrites.cache.map((o) => ({ id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield }));
+  const blocked = V.SendMessages | V.CreatePublicThreads | V.CreatePrivateThreads | V.SendMessagesInThreads;
+  const locked = original.map((o) => (o.id === guild.client.user.id ? o : { ...o, allow: o.allow & ~blocked, deny: o.deny | blocked }));
+  const key = 'mail:archive:' + channel.id;
+  let frozen = false;
+  let closed = false;
   try {
+    await channel.permissionOverwrites.set(locked, 'Freeze mail while exporting');
+    frozen = true;
     const text = await transcript(channel, ticket);
-    const fileName = `pulsify-mail-${pad(ticket.number)}.txt`;
-    const closing = `Closed by ${member.displayName} on ${new Date().toUTCString()}${note ? `\nClosing note: ${note}` : ''}`;
-    const file = () => new AttachmentBuilder(Buffer.from(`${text}\n${'─'.repeat(60)}\n${closing}\n`, 'utf8'), { name: fileName });
-    const archive = findRoom(interaction.guild!, ARCHIVE_ROOM) as TextChannel | undefined;
-    await archive?.send(
-      cardMessage(
-        {
-          color: brand.color,
-          eyebrow: `📁 Pulsify Mail #${pad(ticket.number)} · closed`,
-          title: ticket.subject,
-          description: note ? `> ${note}` : undefined,
-          fields: [
-            { name: 'To', value: dept.address, inline: true },
-            { name: 'From', value: `<@${ticket.openerId}>`, inline: true },
-            { name: 'Closed by', value: `${member}`, inline: true },
-            { name: 'Transcript', value: 'Attached below, in email form.', inline: true },
-          ],
-          footer: brand.footer,
-          timestamp: true,
-        },
-        [file()],
-      ),
+    const fresh = await guild.channels.fetch(archive.id, { force: true });
+    if (!fresh || privateRoom(guild, ARCHIVE_ROOM)?.id !== archive.id) throw new Error('Archive access changed');
+    const closing = 'Closed by ' + member.displayName + ' on ' + new Date().toUTCString() + (note ? '\nClosing note: ' + note : '');
+    const file = () => new AttachmentBuilder(Buffer.from(text + '\n' + closing + '\n'), { name: 'pulsify-mail-' + pad(ticket.number) + '.txt' });
+    const payload = cardMessage(
+      {
+        color: brand.color,
+        eyebrow: '📁 Pulsify Mail #' + pad(ticket.number) + ' · ' + dept.name,
+        title: ticket.subject,
+        description: 'Original conversation and files: ' + channel.toString(),
+        fields: [
+          { name: 'From', value: '<@' + ticket.openerId + '>' },
+          { name: 'Closed by', value: member.toString() },
+        ],
+        timestamp: true,
+      },
+      [file()],
     );
-
-    const opener = await interaction.guild!.members.fetch(ticket.openerId).catch(() => undefined);
-    await opener
-      ?.send(
-        cardMessage(
-          {
-            color: brand.color,
-            eyebrow: `📧 Pulsify Mail #${pad(ticket.number)}`,
-            title: `Your conversation with ${dept.address} is closed`,
-            description: `**${ticket.subject}**${note ? `\n> ${note}` : ''}\n\nHere is a copy of the whole thread for your records. Need us again? Compose a new message in the server any time.`,
-            footer: brand.footer,
-            timestamp: true,
-          },
-          [file()],
-        ),
-      )
-      .catch(() => {}); // DMs closed; the archive still has it
-
-    await interaction.editReply('Closed. The transcript is saved and this room will be removed in a few seconds.');
-    await channel.send({
-      components: [new ContainerBuilder().setAccentColor(brand.color).addTextDisplayComponents((t) => t.setContent(`🔒 **Conversation closed** by ${member.displayName}.${note ? `\n> ${note}` : ''}`))],
-      flags: MessageFlags.IsComponentsV2,
+    const prior = read<string>(key);
+    const receipt = prior
+      ? await archive.messages.edit(prior, { components: payload.components, files: [file()], attachments: [], allowedMentions: { parse: [] } })
+      : await archive.send({ ...payload, nonce: channel.id, enforceNonce: true });
+    save(key, receipt.id);
+    const verified = await archive.messages.fetch({ message: receipt.id, force: true });
+    if (verified.author.id !== guild.client.user.id || !JSON.stringify(verified.components).includes('pulsify-mail-'))
+      throw new Error('Could not verify transcript');
+    // Retain the room and files. Never destroy the only copy of an attachment.
+    const closedCategory = findCategory(guild, 'CLOSED MAIL');
+    await channel.edit({
+      topic: (channel.topic ?? '').replace(/\[mail:/, '[closed:'),
+      name: 'closed-' + pad(ticket.number),
+      parent: closedCategory && closedCategory.children.cache.size < 50 ? closedCategory.id : null,
+      permissionOverwrites: [
+        { id: guild.id, deny: [V.ViewChannel, V.SendMessages] },
+        { id: guild.client.user.id, allow: [V.ViewChannel, V.ReadMessageHistory, V.ManageChannels] },
+        ...rolesNamed(guild, LEADERSHIP_ROLES).map((role) => ({ id: role.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages] })),
+      ],
+      reason: 'Archived mail ' + receipt.id,
     });
-    console.log(`[Pulsify] Mail #${pad(ticket.number)} closed by ${member.user.username}`);
-    setTimeout(
-      () =>
-        channel
-          .delete(`Pulsify Mail #${pad(ticket.number)} closed`)
-          .catch((err) => console.error('[Discord Bot] Could not remove mail room:', err))
-          .finally(() => closingRooms.delete(channel.id)),
-      6_000,
-    );
+    closed = true;
+    await interaction.editReply('Archived and locked. Only leadership and server administrators have access to closed mail.');
   } catch (err) {
-    closingRooms.delete(channel.id);
-    console.error('[Discord Bot] Pulsify Mail close failed:', err);
-    await interaction.editReply("Couldn't close this conversation just now. Try again in a moment.");
+    console.error('[Pulsify] Mail closure failed', err instanceof Error ? err.message : 'unknown error');
+    if (frozen && !closed) {
+      // A network error can arrive after Discord committed the final edit. Never reopen a closed room.
+      const current = await guild.channels.fetch(channel.id, { force: true }).catch(() => null);
+      if (current?.type !== ChannelType.GuildText || !readTicket(current))
+        return void (await interaction.editReply('Unable to confirm the final room state. Ask leadership to check the archive.'));
+      const restored = await current.permissionOverwrites.set(original, 'Mail archive rollback').catch(() => undefined);
+      if (!restored) return void (await interaction.editReply('The conversation is preserved but may be locked. Ask leadership to restore access.'));
+    }
+    await interaction.editReply(closed ? 'Archived and locked.' : 'Closure failed. The original conversation is preserved. Please retry.');
   }
 }

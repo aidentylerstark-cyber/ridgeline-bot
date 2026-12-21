@@ -1,6 +1,6 @@
 # Pulsify bot image. Railway builds this directly, so dashboard install/build settings
 # (and NODE_ENV=production left over from earlier services) can't change how it's built.
-FROM node:20-slim
+FROM node:24-slim
 
 WORKDIR /app
 ENV NODE_ENV=production

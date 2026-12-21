@@ -1,14 +1,16 @@
+import { roleFor } from '../access.js';
+import { LEADERSHIP_ROLES } from '../config.js';
 /**
  * BUSINESS: the private side of running Pulsify.
  *  - #staff-announcements Employees and moderators read; the CEO, COO and President post company announcements.
  *  - #employee-sheet   Pulsify Employees: the pinned button to file or update their sheet.
- *  - #employee-records CEO, COO and President only: all filed paperwork (records and payroll, incl. routing numbers).
+ *  - #employee-records Leadership and server administrators: all filed paperwork (records and payroll, incl. routing numbers).
  *  - #business-desk    Pulsify Employees: bookings, placements, stream ads and merch shops being worked.
  * The Pulsify Employee role is created here, below GTA:W Staff. Safe to re-run — reuses roles and rooms by name.
  *
  *   npm run setup:business
  */
-import { ChannelType, PermissionFlagsBits, type CategoryChannel, type Guild, type Role, type TextChannel } from 'discord.js';
+import { PermissionFlagsBits, type Guild, type Role, type TextChannel } from 'discord.js';
 import { withGuild } from './connect.js';
 import { ensureCategory, ensureRoom } from './channels.js';
 import { EMPLOYEE_ROLE, RECORDS_ROOM, SHEET_ROOM, directoryPanelMessage } from '../employees.js';
@@ -16,17 +18,13 @@ import { findCategory, findRoom, roomLabel } from '../rooms.js';
 
 const CATEGORY = 'BUSINESS';
 // Rooms from earlier versions of this section that should no longer exist.
-const RETIRED_ROOMS = ['landline'];
+
 const RENAMED_ROOMS: Record<string, string> = { 'employee-directory': RECORDS_ROOM, 'employee-sheet': SHEET_ROOM };
 
 async function ensureEmployeeRole(guild: Guild): Promise<Role> {
-  const existing = guild.roles.cache.find((r) => r.name === EMPLOYEE_ROLE);
+  const existing = roleFor(guild, EMPLOYEE_ROLE);
   if (existing) return existing;
-  const renamed = guild.roles.cache.find((r) => r.name === 'Business Team');
-  if (renamed) {
-    console.log(`[Pulsify] Renamed role Business Team → ${EMPLOYEE_ROLE}`);
-    return renamed.setName(EMPLOYEE_ROLE, 'Pulsify employees');
-  }
+  if (guild.roles.cache.some((r) => r.name === EMPLOYEE_ROLE)) throw new Error('Verify PULSIFY_EMPLOYEE_ROLE_ID before setup.');
   const staffRole = guild.roles.cache.find((r) => r.name === 'GTA:W Staff');
   const role = await guild.roles.create({
     name: EMPLOYEE_ROLE,
@@ -41,12 +39,8 @@ async function ensureEmployeeRole(guild: Guild): Promise<Role> {
 }
 
 /** Make sure the employee panel is the one pinned bot post in #employee-sheet, and nowhere else. */
-async function ensurePanel(sheetRoom: TextChannel, recordsRoom: TextChannel): Promise<void> {
+async function ensurePanel(sheetRoom: TextChannel, _recordsRoom: TextChannel): Promise<void> {
   const bot = sheetRoom.client.user.id;
-  // An earlier version pinned the panel in the records room; take it down there.
-  for (const { message } of (await recordsRoom.messages.fetchPins()).items) {
-    if (message.author.id === bot) await message.delete().catch(() => {});
-  }
   const panel = (await sheetRoom.messages.fetchPins()).items.find((p) => p.message.author.id === bot)?.message;
   if (panel) {
     const { components, files } = directoryPanelMessage();
@@ -64,13 +58,6 @@ await withGuild(async (guild) => {
   const bot = guild.client.user.id;
   const V = PermissionFlagsBits;
 
-  for (const name of RETIRED_ROOMS) {
-    const room = findRoom(guild, name);
-    if (room) {
-      await room.delete('No longer needed');
-      console.log(`[Pulsify] Removed #${name}`);
-    }
-  }
   for (const [from, to] of Object.entries(RENAMED_ROOMS)) {
     const room = findRoom(guild, from) as TextChannel | undefined;
     if (room && !findRoom(guild, to)) {
@@ -81,13 +68,25 @@ await withGuild(async (guild) => {
 
   const employeesOnly = [
     { id: guild.id, deny: [V.ViewChannel] },
-    { id: team.id, allow: [V.ViewChannel, V.ReadMessageHistory, V.SendMessages, V.EmbedLinks, V.AttachFiles, V.AddReactions, V.CreatePublicThreads, V.SendMessagesInThreads] },
+    {
+      id: team.id,
+      allow: [
+        V.ViewChannel,
+        V.ReadMessageHistory,
+        V.SendMessages,
+        V.EmbedLinks,
+        V.AttachFiles,
+        V.AddReactions,
+        V.CreatePublicThreads,
+        V.SendMessagesInThreads,
+      ],
+    },
     { id: bot, allow: [V.ViewChannel, V.SendMessages, V.EmbedLinks, V.AttachFiles] },
   ];
   const category = await ensureCategory(guild, CATEGORY, employeesOnly);
 
   // Company announcements from the CEO, COO and President: employees and moderators read, only admins (CEO, COO, President, GTA:W Staff) post.
-  const moderator = guild.roles.cache.find((r) => r.name === 'Moderator');
+  const moderator = roleFor(guild, 'Moderator');
   const announcements = await ensureRoom(guild, category, {
     name: 'staff-announcements',
     topic:
@@ -96,7 +95,9 @@ await withGuild(async (guild) => {
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
       { id: team.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.CreatePublicThreads, V.CreatePrivateThreads] },
-      ...(moderator ? [{ id: moderator.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.CreatePublicThreads, V.CreatePrivateThreads] }] : []),
+      ...(moderator
+        ? [{ id: moderator.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.CreatePublicThreads, V.CreatePrivateThreads] }]
+        : []),
       { id: bot, allow: [V.ViewChannel, V.SendMessages, V.EmbedLinks] },
     ],
   });
@@ -105,7 +106,7 @@ await withGuild(async (guild) => {
     name: SHEET_ROOM,
     topic:
       'File your Pulsify employee paperwork: name, phone number, position, Fleeca routing number and a character photo. ' +
-      'It goes privately to the CEO, COO and President for our records and for payroll. Changed something? Press the button again to update it.',
+      'It goes privately to leadership and server administrators for our records and for payroll. Changed something? Press the button again to update it.',
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
       { id: team.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages, V.AddReactions, V.CreatePublicThreads] },
@@ -116,11 +117,15 @@ await withGuild(async (guild) => {
   const recordsRoom = await ensureRoom(guild, category, {
     name: RECORDS_ROOM,
     topic:
-      'CEO, COO and President only. Every employee\'s paperwork on file, newest version only: name, phone number, position, Fleeca routing number, photo and badge. ' +
+      "Leadership and server administrators. Every employee's paperwork on file, newest version only: name, phone number, position, Fleeca routing number, photo and badge. " +
       'Use it for records and to pay the team. Employees file it through the buttons in employee-paperwork.',
     overwrites: [
       { id: guild.id, deny: [V.ViewChannel] },
       { id: team.id, deny: [V.ViewChannel] },
+      ...LEADERSHIP_ROLES.flatMap((name) => {
+        const role = roleFor(guild, name);
+        return role ? [{ id: role.id, allow: [V.ViewChannel, V.ReadMessageHistory], deny: [V.SendMessages] }] : [];
+      }),
       { id: bot, allow: [V.ViewChannel, V.SendMessages, V.EmbedLinks, V.AttachFiles, V.ReadMessageHistory, V.ManageMessages] },
     ],
   });

@@ -8,6 +8,7 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import { config } from '../config.js';
 import { ROLE_SECTIONS, arrangeRoles, syncDividers } from '../role-sections.js';
 
+if (!process.argv.includes('--apply=' + config.guildId)) throw new Error('Specify --apply=' + config.guildId);
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
 const ready = new Promise<void>((resolve) => client.once('clientReady', () => resolve()));
 try {
