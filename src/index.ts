@@ -1,3 +1,4 @@
+import { liveGuideStatus } from './setup/check-front-desk.js';
 import { mergeFrontDesk } from './setup/front-desk.js';
 import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
@@ -73,14 +74,19 @@ client.once(Events.ClientReady, async (c) => {
     console.log('[Pulsify] Commands registered:', commandDefinitions.length);
     // One-time, edit-only consolidation on the existing Pulsify server. No setup or feed provisioning.
     const upgrading = guild.id === PULSIFY_GUILD_ID && read('frontDesk:v1') !== 'complete';
-    if (upgrading) {
-      try {
-        await mergeFrontDesk(guild);
-        save('frontDesk:v1', 'complete');
-      } catch (error) {
-        save('frontDesk:v1', 'review');
-        console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
+    if (guild.id === PULSIFY_GUILD_ID) {
+      let migrationFailed = false;
+      if (upgrading) {
+        try {
+          await mergeFrontDesk(guild);
+        } catch (error) {
+          migrationFailed = true;
+          console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
+        }
       }
+      const result = await liveGuideStatus(c.rest, guild.id);
+      if (upgrading) save('frontDesk:v1', !migrationFailed && result.ok ? 'complete' : 'review');
+      console.log('[Pulsify] Front desk verification', result.text);
     }
     initialized = true;
     startFeeds(guild);

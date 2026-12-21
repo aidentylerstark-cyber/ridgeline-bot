@@ -1,3 +1,4 @@
+import { liveGuideStatus } from './setup/check-front-desk.js';
 import { previewSetup } from './setup/owner.js';
 import { communityCommands, communityAction } from './community.js';
 import { statusText } from './diagnostics.js';
@@ -67,9 +68,14 @@ export async function handleCommand(interaction: ChatInputCommandInteraction): P
     case 'status': {
       const guild = interaction.guild;
       const member = guild?.members.cache.get(interaction.user.id);
-      await interaction.reply({
-        content: guild && member && moderator(member) ? statusText(guild) : 'Staff only.',
-        flags: MessageFlags.Ephemeral,
+      if (!guild || !member || !moderator(member)) {
+        await interaction.reply({ content: 'Staff only.', flags: MessageFlags.Ephemeral });
+        return;
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const guide = await liveGuideStatus(interaction.client.rest, guild.id);
+      await interaction.editReply({
+        content: ('**Live front desk** · ' + guide.text + '\n\n' + statusText(guild)).slice(0, 1990),
         allowedMentions: { parse: [] },
       });
       return;

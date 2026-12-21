@@ -5,7 +5,6 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "node dist/setup/verify-front-desk.js",
     "startCommand": "node --enable-source-maps dist/index.js",
     "healthcheckPath": "/ready",
     "healthcheckTimeout": 300,

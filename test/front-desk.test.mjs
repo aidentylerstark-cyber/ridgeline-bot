@@ -209,3 +209,18 @@ test('the live check only reads public guide pins and fails on a duplicate room 
   message.components[0].components.find((c) => c.components?.[0]?.custom_id === 'roles:request').components[0].disabled = true;
   await assert.rejects(checkFrontDesk(rest, guild.id), /complete bot guide/);
 });
+
+test('live diagnostics never display private Discord error details', async () => {
+  const { liveGuideStatus } = await import('../dist/setup/check-front-desk.js');
+  const result = await liveGuideStatus(
+    {
+      get: async () => {
+        throw Object.assign(new Error('private message content'), { code: 50013 });
+      },
+    },
+    'guild',
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.text, /50013/);
+  assert.doesNotMatch(result.text, /private message/);
+});

@@ -13,7 +13,7 @@ import {
 } from 'discord.js';
 import { categoryNameOf, slugOf } from '../rooms.js';
 
-function hasGuide(message: APIMessage) {
+function hasGuide(message: Pick<APIMessage, 'components'>) {
   const controls =
     message.components
       ?.flatMap((part) => {
@@ -34,6 +34,8 @@ function hasGuide(message: APIMessage) {
   );
 }
 
+class FrontDeskIssue extends Error {}
+
 // Read fresh Discord state, independently of the worker's cache and migration checkpoint.
 // Only the public guide's pins are read. No message content or member data is logged.
 export async function checkFrontDesk(rest: Pick<REST, 'get'>, guildId: string) {
@@ -41,7 +43,7 @@ export async function checkFrontDesk(rest: Pick<REST, 'get'>, guildId: string) {
   const channels = (await rest.get(Routes.guildChannels(guildId))) as APIChannel[];
   const roles = (await rest.get(Routes.guildRoles(guildId))) as APIRole[];
   const everyone = roles.find((role) => role.id === guildId);
-  if (!everyone || !bot.bot) throw new Error('Cannot verify guild permissions');
+  if (!everyone || !bot.bot) throw new FrontDeskIssue('Cannot verify guild permissions');
   const rooms = channels.filter((c) => c.type === ChannelType.GuildText);
   const guides = rooms.filter((c) => slugOf(c.name) === 'start-here');
   const guide = guides[0];
@@ -49,19 +51,31 @@ export async function checkFrontDesk(rest: Pick<REST, 'get'>, guildId: string) {
     guides.length !== 1 ||
     !channels.some((c) => c.type === ChannelType.GuildCategory && c.id === guide.parent_id && categoryNameOf(c.name) === 'FRONT DESK')
   )
-    throw new Error('Expected one Start Here in FRONT DESK');
+    throw new FrontDeskIssue('Expected one Start Here in FRONT DESK');
   const permissions = (room: typeof guide) => {
     const rule = room.permission_overwrites?.find((o) => o.id === guildId);
     return new PermissionsBitField(BigInt(everyone.permissions)).remove(BigInt(rule?.deny ?? 0)).add(BigInt(rule?.allow ?? 0));
   };
-  if (!permissions(guide).has([V.ViewChannel, V.ReadMessageHistory])) throw new Error('Guide is not readable by everyone');
+  if (!permissions(guide).has([V.ViewChannel, V.ReadMessageHistory])) throw new FrontDeskIssue('Guide is not readable by everyone');
   for (const room of rooms) {
     const name = slugOf(room.name);
     if (name === 'role-request' || name === 'role-requests') {
-      if (permissions(room).has(V.ViewChannel)) throw new Error('Unexpected public role room');
+      if (permissions(room).has(V.ViewChannel)) throw new FrontDeskIssue('Unexpected public role room — check #' + name + ' permissions');
     }
   }
   const pins = (await rest.get(Routes.channelMessagesPins(guide.id))) as RESTGetAPIChannelMessagesPinsResult;
   const matching = pins.items.filter(({ message }) => message.author.id === bot.id && !message.webhook_id && hasGuide(message));
-  if (pins.has_more || matching.length !== 1) throw new Error('Expected one complete bot guide in public pins');
+  if (pins.has_more || matching.length !== 1) throw new FrontDeskIssue('Expected one complete bot guide in public pins');
+}
+
+// Return only fixed diagnostics, never raw Discord errors or message content.
+export async function liveGuideStatus(rest: Pick<REST, 'get'>, guildId: string) {
+  try {
+    await checkFrontDesk(rest, guildId);
+    return { ok: true, text: 'Verified one public #start-here with all five controls and no public role room.' };
+  } catch (error) {
+    if (error instanceof FrontDeskIssue) return { ok: false, text: error.message };
+    const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'number' ? ' (Discord ' + error.code + ')' : '';
+    return { ok: false, text: 'Unable to read live channel permissions or guide pins' + code };
+  }
 }
