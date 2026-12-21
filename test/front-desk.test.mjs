@@ -251,3 +251,27 @@ test('a read-only legacy room with the original bot topic can be retired after i
   await mergeFrontDesk(guild);
   assert.equal(old.visible, false);
 });
+
+test('active onboarding supersedes a stale welcome feature and keeps the minimum number of default rooms', async () => {
+  const { guild, old } = fixture();
+  guild.features = ['COMMUNITY', 'WELCOME_SCREEN_ENABLED'];
+  guild.fetchWelcomeScreen = async () => assert.fail('do not rewrite the superseded welcome screen');
+  guild.client.rest = {
+    get: async () => ({ enabled: true, mode: 0, default_channel_ids: [old.id, 'start-here', '1', '2', '3', '4', '5'], prompts: [] }),
+    put: async (_, { body }) => assert.deepEqual(body.default_channel_ids, ['start-here', '1', '2', '3', '4', '5', 'welcome']),
+  };
+  await mergeFrontDesk(guild);
+  assert.equal(old.visible, false);
+});
+
+test('legacy welcome screen points to Start Here when onboarding is unavailable', async () => {
+  const { guild, old, start } = fixture();
+  guild.features = ['WELCOME_SCREEN_ENABLED'];
+  guild.fetchWelcomeScreen = async () => ({ welcomeChannels: new Collection([[old.id, { channelId: old.id, description: 'Roles' }]]) });
+  let target;
+  guild.editWelcomeScreen = async ({ welcomeChannels }) => {
+    target = welcomeChannels[0].channel;
+  };
+  await mergeFrontDesk(guild);
+  assert.equal(target, start.id);
+});

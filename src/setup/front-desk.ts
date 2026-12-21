@@ -57,28 +57,39 @@ function frontRoom(guild: Guild, parentId: string, slug: string) {
 }
 
 // Preserve existing prompts, answers, assigned roles and unrelated defaults. Only swap the retired room ID.
-async function moveLinks(guild: Guild, oldId: string, newId: string) {
+async function moveLinks(guild: Guild, oldId: string, newId: string, progress: Progress) {
   const swap = (ids: string[]) => [...new Set(ids.map((id) => (id === oldId ? newId : id)))];
-  if (guild.features.includes(GuildFeature.WelcomeScreenEnabled)) {
-    const screen = await guild.fetchWelcomeScreen();
-    if (screen.welcomeChannels.has(oldId)) {
-      const welcomeChannels = screen.welcomeChannels
-        .filter((c) => c.channelId !== oldId || !screen.welcomeChannels.has(newId))
-        .map((c) => ({
-          channel: c.channelId === oldId ? newId : c.channelId,
-          description: c.description,
-          emoji: c.emoji?.id ?? c.emoji?.name ?? undefined,
-        }));
-      await guild.editWelcomeScreen({ welcomeChannels });
-    }
-  }
-  if (!guild.features.includes(GuildFeature.Community)) return;
+  progress('onboarding');
   const route = Routes.guildOnboarding(guild.id);
-  const data = (await guild.client.rest.get(route)) as APIGuildOnboarding;
-  // Inactive onboarding drafts can be below Discord's minimum channel count.
-  // They have no live links. Leave them intact for the next onboarding build.
-  if (!data.enabled) return;
+  const data = guild.features.includes(GuildFeature.Community)
+    ? ((await guild.client.rest.get(route).catch((e) => {
+        if (e.status !== 404) throw e;
+        return undefined;
+      })) as APIGuildOnboarding | undefined)
+    : undefined;
+  // Onboarding replaces the legacy welcome screen. Discord can reject writes to
+  // the retired screen even when its feature flag remains in the guild payload.
+  if (!data?.enabled) {
+    if (!guild.features.includes(GuildFeature.WelcomeScreenEnabled)) return;
+    progress('welcome');
+    const screen = await guild.fetchWelcomeScreen().catch((e) => {
+      if (e.code !== 10069) throw e;
+      return undefined;
+    });
+    if (!screen?.welcomeChannels.has(oldId)) return;
+    const welcomeChannels = screen.welcomeChannels
+      .filter((c) => c.channelId !== oldId || !screen.welcomeChannels.has(newId))
+      .map((c) => ({
+        channel: c.channelId === oldId ? newId : c.channelId,
+        description: c.description,
+        emoji: c.emoji?.id ?? c.emoji?.name ?? undefined,
+      }));
+    progress('welcome-update');
+    await guild.editWelcomeScreen({ welcomeChannels });
+    return;
+  }
   if (!data.default_channel_ids.includes(oldId) && !data.prompts.some((p) => p.options.some((o) => o.channel_ids.includes(oldId)))) return;
+  progress('onboarding-update');
   const prompts = data.prompts.map((p) => ({
     ...p,
     options: p.options.map(({ emoji, ...o }) => ({
@@ -89,14 +100,28 @@ async function moveLinks(guild: Guild, oldId: string, newId: string) {
       emoji_animated: emoji?.animated,
     })),
   }));
+  const defaults = swap(data.default_channel_ids);
+  // Deduplicating two existing defaults must not drop a live seven-room setup below Discord's minimum.
+  if (data.default_channel_ids.length === 7 && defaults.length === 6) {
+    const replacement = ['house-rules', 'welcome', 'tuning-in']
+      .map((slug) => findRoom(guild, slug))
+      .find(
+        (room) =>
+          room?.type === ChannelType.GuildText &&
+          !defaults.includes(room.id) &&
+          room.permissionsFor(guild.roles.everyone)?.has([V.ViewChannel, V.ReadMessageHistory]),
+      );
+    if (replacement) defaults.push(replacement.id);
+  }
   await guild.client.rest.put(route, {
-    body: { prompts, default_channel_ids: swap(data.default_channel_ids), enabled: data.enabled, mode: data.mode },
+    body: { prompts, default_channel_ids: defaults, enabled: data.enabled, mode: data.mode },
     reason: 'Move role choices to Start Here',
   });
 }
 
 // Fixed rollout phases for diagnosing a stalled duplicate. No Discord data belongs here.
-export type GuidePhase = 'layout' | 'pin' | 'identity' | 'visibility' | 'redirect' | 'links' | 'archive';
+export type GuidePhase =
+  'layout' | 'pin' | 'identity' | 'visibility' | 'redirect' | 'onboarding' | 'onboarding-update' | 'welcome' | 'welcome-update' | 'archive';
 type Progress = (step: GuidePhase) => void;
 
 /** Edit only recognised bot pins. Never create a room, send, re-pin, delete history or touch the staff queue. */
@@ -162,8 +187,7 @@ async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextCha
   // If Discord refuses an onboarding edit, old links still lead to the working controls.
   progress('redirect');
   if (oldPin && roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
-  progress('links');
-  await moveLinks(guild, legacy.id, start.id);
+  await moveLinks(guild, legacy.id, start.id, progress);
   progress('archive');
   await legacy.permissionOverwrites.edit(
     guild.roles.everyone,
