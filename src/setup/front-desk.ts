@@ -95,8 +95,13 @@ async function moveLinks(guild: Guild, oldId: string, newId: string) {
   });
 }
 
+// Fixed rollout phases for diagnosing a stalled duplicate. No Discord data belongs here.
+export type GuidePhase = 'layout' | 'pin' | 'identity' | 'visibility' | 'redirect' | 'links' | 'archive';
+type Progress = (step: GuidePhase) => void;
+
 /** Edit only recognised bot pins. Never create a room, send, re-pin, delete history or touch the staff queue. */
-export async function mergeFrontDesk(guild: Guild) {
+export async function mergeFrontDesk(guild: Guild, progress: Progress = () => {}) {
+  progress('layout');
   const front = findCategory(guild, 'FRONT DESK');
   if (!front) throw new Error('Check FRONT DESK');
   const start = frontRoom(guild, front.id, 'start-here');
@@ -109,6 +114,7 @@ export async function mergeFrontDesk(guild: Guild) {
   if (!start && process.env.START_HERE_CHANNEL_ID?.trim()) throw new Error('Check configured Start Here');
   const target = start ?? legacy;
   if (!target) throw new Error('Missing front desk panel');
+  progress('pin');
   const current = await guidePin(target);
   if (!current || (!start && !roles(current))) throw new Error('Missing recognised guide pin');
   if (!combined(current)) {
@@ -123,7 +129,7 @@ export async function mergeFrontDesk(guild: Guild) {
 
   await refreshWelcome(guild, front.id).catch(() => console.warn('[Pulsify] Check welcome pin separately'));
   if (!start || !legacy) return;
-  await retireRolePanel(guild, legacy, start);
+  await retireRolePanel(guild, legacy, start, progress);
 }
 
 async function refreshWelcome(guild: Guild, parentId: string) {
@@ -136,13 +142,15 @@ async function refreshWelcome(guild: Guild, parentId: string) {
   }
 }
 
-async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextChannel) {
+async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextChannel, progress: Progress) {
+  progress('identity');
   // Archive only the read-only public panel created by the bot. Keep custom access arrangements intact.
   const redirect = 'Choose your genres and request roles in <#' + start.id + '>.';
   const oldPin = await pinned(legacy, (m) => roles(m) || JSON.stringify(m.components).includes(redirect));
   const originalTopic = legacy.topic?.startsWith('Pick your sound: choose the genres you listen to and get their roles instantly.');
+  if (!oldPin && !originalTopic) throw new Error('Review old role panel identity');
+  progress('visibility');
   if (
-    (!oldPin && !originalTopic) ||
     legacy.permissionsFor(guild.roles.everyone)?.has(V.SendMessages) ||
     legacy.permissionOverwrites.cache.some((o) => {
       if (o.id === guild.id || o.id === guild.client.user.id || !o.allow.has(V.ViewChannel)) return false;
@@ -152,8 +160,11 @@ async function retireRolePanel(guild: Guild, legacy: TextChannel, start: TextCha
   )
     throw new Error('Review old role panel');
   // If Discord refuses an onboarding edit, old links still lead to the working controls.
+  progress('redirect');
   if (oldPin && roles(oldPin)) await replace(oldPin, cardMessage({ color: brand.color, description: redirect }));
+  progress('links');
   await moveLinks(guild, legacy.id, start.id);
+  progress('archive');
   await legacy.permissionOverwrites.edit(
     guild.roles.everyone,
     { ViewChannel: false },

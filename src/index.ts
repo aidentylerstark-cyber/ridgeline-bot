@@ -1,5 +1,5 @@
 import { liveGuideStatus, type GuideHealth } from './setup/check-front-desk.js';
-import { mergeFrontDesk } from './setup/front-desk.js';
+import { mergeFrontDesk, type GuidePhase } from './setup/front-desk.js';
 import { applySetup } from './setup/owner.js';
 import { communityAction, helpTopics, helpSelection } from './community.js';
 import { startFeeds } from './feeds.js';
@@ -33,6 +33,7 @@ const release = claimWorker();
 let initialized = false;
 let guideHealth: GuideHealth = 'unavailable';
 let checkedAt = 0;
+let phase: GuidePhase | undefined;
 let stopping = false;
 const client = new Client({
   intents: [
@@ -80,7 +81,7 @@ client.once(Events.ClientReady, async (c) => {
       let migrationFailed = false;
       if (upgrading) {
         try {
-          await mergeFrontDesk(guild);
+          await mergeFrontDesk(guild, (step) => { phase = step; });
         } catch (error) {
           migrationFailed = true;
           console.warn('[Pulsify] Check front desk pins and permissions', error instanceof Error ? error.name : 'unknown');
@@ -226,7 +227,9 @@ function ready() {
 const server = createServer((req, res) => {
   if (req.url === '/ready/guide') {
     const state = ready() && Date.now() - checkedAt < 600_000 ? guideHealth : 'unavailable';
-    return res.writeHead(state === 'ready' ? 200 : 503, { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' }).end(state);
+    // A stalled rollout reports only the last fixed step, never Discord responses.
+    const health = state === 'duplicate' && phase ? 'duplicate-' + phase : state;
+    return res.writeHead(state === 'ready' ? 200 : 503, { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain' }).end(health);
   }
   if (req.url === '/live') return res.writeHead(200).end('alive');
   if (req.url !== '/' && req.url !== '/ready') return res.writeHead(404).end();
